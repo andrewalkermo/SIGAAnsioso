@@ -17,6 +17,7 @@ from .parsing import (
     page_structure,
     parse_courses,
     parse_grades,
+    report_structure,
     resolve_classroom_course,
 )
 
@@ -190,7 +191,15 @@ class SigaaCrawler:
             grades_link.first.click()
             self._progress("aguardando relatório de notas")
             report_page = self._wait_report(page)
-            grades = parse_grades(report_page.content(), current, self.settings.registration)
+            try:
+                grades = parse_grades(report_page.content(), current, self.settings.registration)
+            except MonitorError:
+                print(
+                    "SIGAA: estrutura das notas: "
+                    + json.dumps(report_structure(report_page.content()), ensure_ascii=False),
+                    flush=True,
+                )
+                raise
             result.append((current, grades))
             if report_page != page:
                 report_page.close()
@@ -204,7 +213,14 @@ class SigaaCrawler:
                 if candidate.is_closed():
                     continue
                 self._check_session(candidate)
-                if candidate.locator("#relatorio table.tabelaRelatorio").count():
+                if candidate.locator("table.tabelaRelatorio").count():
                     return candidate
             page.wait_for_timeout(100)
+        for candidate in page.context.pages:
+            for frame in candidate.frames:
+                print(
+                    "SIGAA: estrutura do relatório: "
+                    + json.dumps(report_structure(frame.content()), ensure_ascii=False),
+                    flush=True,
+                )
         raise MonitorError("O SIGAA não apresentou o relatório de notas no tempo esperado.")

@@ -174,6 +174,33 @@ def page_structure(html: str) -> dict[str, int | bool]:
     }
 
 
+def report_structure(html: str) -> dict:
+    """Inspeciona cabeçalhos e avisos de ausência; não inclui linhas com notas ou alunos."""
+    soup = BeautifulSoup(html, "html.parser")
+    messages = []
+    for node in soup.select("li, p, .info, .warning, .mensagem, .mensagens"):
+        value = text(node)
+        folded = normalized(value)
+        if len(value) <= 300 and any(
+            w in folded for w in ("nenhum", "nenhuma", "nao ha", "nao exist")
+        ):
+            if any(w in folded for w in ("nota", "avaliac")):
+                messages.append(value)
+    return {
+        "report_root": bool(soup.select_one("#relatorio")),
+        "grade_tables": len(soup.select("table.tabelaRelatorio")),
+        "tables": [
+            {
+                "classes": table.get("class", []),
+                "headers": [text(cell)[:100] for cell in table.select("thead th, thead td")][:30],
+                "body_rows": len(table.select("tbody > tr")),
+            }
+            for table in soup.select("table")
+        ][:30],
+        "empty_notices": list(dict.fromkeys(messages))[:5],
+    }
+
+
 def _grid(rows: list[Tag]) -> list[list[Tag | None]]:
     """Expande rowspan/colspan para alinhar cabeçalhos de unidades e avaliações."""
     occupied: dict[tuple[int, int], Tag] = {}

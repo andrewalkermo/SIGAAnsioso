@@ -8,6 +8,7 @@ from sigaansioso.parsing import (
     page_structure,
     parse_courses,
     parse_grades,
+    report_structure,
     resolve_classroom_course,
 )
 
@@ -75,6 +76,13 @@ def test_structural_diagnostics_do_not_return_student_data():
     assert structure["portal_courses"] is True
     assert "private-" not in str(structure)
     assert all(isinstance(value, (int, bool)) for value in structure.values())
+
+
+def test_report_diagnostics_exclude_student_and_grade_rows():
+    structure = report_structure((FIXTURES / "grades.html").read_text())
+    assert structure["grade_tables"] == 1
+    assert "Discente de teste" not in str(structure)
+    assert "8,50" not in str(structure)
 
 
 @pytest.mark.parametrize(
