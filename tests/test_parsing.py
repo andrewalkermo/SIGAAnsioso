@@ -35,6 +35,16 @@ def test_portal_does_not_label_current_courses_as_another_semester():
         parse_courses((FIXTURES / "portal_courses.html").read_text(), "2026.1")
 
 
+def test_portal_handles_unquoted_ids_and_course_name_outside_link():
+    html = (FIXTURES / "portal_courses.html").read_text()
+    html = html.replace("2026.2", "2026. 2").replace("'id':", "idTurma:")
+    html = html.replace("MAT101 - CÁLCULO A</a>", "Entrar</a><span>MAT101 - CÁLCULO A</span>")
+    courses = parse_courses(html)
+    assert courses[0].id == "101"
+    assert courses[0].code == "MAT101"
+    assert courses[0].semester == "2026.2"
+
+
 def test_structural_diagnostics_do_not_return_student_data():
     structure = page_structure(
         '<div id="turmas-portal">private-name private-grade</div>'

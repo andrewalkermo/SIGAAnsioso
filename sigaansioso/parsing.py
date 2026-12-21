@@ -40,6 +40,28 @@ class Grade:
     value: str | None
 
 
+def _course_id(action: str) -> re.Match | None:
+    return re.search(r"[\"']?(?:idTurma|id)[\"']?\s*[:=]\s*[\"']?(\d+)", action)
+
+
+def _period(value: str) -> str:
+    match = re.search(r"\b(\d{4})\s*[.]\s*(\d+)\b", value)
+    return f"{match[1]}.{match[2]}" if match else ""
+
+
+def _course_name(anchor: Tag) -> re.Match | None:
+    row = anchor.find_parent("tr")
+    candidates = [text(anchor), str(anchor.get("title", ""))]
+    if row:
+        candidates.extend(text(cell) for cell in row.find_all("td", recursive=False))
+        candidates.append(text(row))
+    for candidate in candidates:
+        match = re.search(r"\b([A-Za-z]+[\w.-]*\d[\w.-]*)\s*[-–:]\s*(.+)", candidate)
+        if match:
+            return match
+    return None
+
+
 def parse_courses(html: str, semester: str = "") -> list[Course]:
     soup = BeautifulSoup(html, "html.parser")
     anchors = {id(a): i for i, a in enumerate(soup.select("a[onclick], a[href]"))}
@@ -58,12 +80,11 @@ def parse_courses(html: str, semester: str = "") -> list[Course]:
         for row in table.select("tbody > tr"):
             period_cell = row.select_one(".periodo")
             if period_cell is not None:
-                match = re.search(r"\b(\d{4}[.]\d+)\b", text(period_cell))
-                period = match[1] if match else ""
+                period = _period(text(period_cell))
                 continue
             for anchor in row.select("a[onclick], a[href]"):
                 action = str(anchor.get("onclick", "")) + " " + str(anchor.get("href", ""))
-                match = re.search(r"[\"']?idTurma[\"']?\s*[:=]\s*[\"']?(\d+)", action)
+                match = _course_id(action)
                 if not match:
                     continue
                 cells = row.find_all(["td", "th"], recursive=False)
@@ -78,18 +99,18 @@ def parse_courses(html: str, semester: str = "") -> list[Course]:
     if not courses:
         portal = soup.select_one("#turmas-portal")
         period_node = soup.select_one("#info-usuario .periodo-atual")
-        period_match = re.search(r"\b(\d{4}\.\d+)\b", text(period_node)) if period_node else None
-        if portal is not None and period_match:
+        portal_period = _period(text(period_node)) if period_node else ""
+        if portal is not None and portal_period:
             for anchor in portal.select("a[onclick], a[href]"):
                 action = str(anchor.get("onclick", "")) + " " + str(anchor.get("href", ""))
-                match = re.search(r"[\"'](?:idTurma|id)[\"']\s*:\s*[\"']?(\d+)", action)
+                match = _course_id(action)
                 if not match:
                     continue
-                code_match = re.match(r"([A-Za-z]+[\w.-]*\d[\w.-]*)\s*[-–]\s*(.+)", text(anchor))
+                code_match = _course_name(anchor)
                 if not code_match:
                     continue
                 course = Course(
-                    match[1], code_match[1], code_match[2], period_match[1], anchors[id(anchor)]
+                    match[1], code_match[1], code_match[2], portal_period, anchors[id(anchor)]
                 )
                 courses[course.key] = course
     if not courses:
@@ -109,6 +130,9 @@ def page_structure(html: str) -> dict[str, int | bool]:
     """Somente contagens e marcadores conhecidos; nunca retorna texto ou valores do aluno."""
     soup = BeautifulSoup(html, "html.parser")
     body = normalized(soup.get_text(" ", strip=True))
+    portal = soup.select_one("#turmas-portal")
+    period_node = soup.select_one("#info-usuario .periodo-atual")
+    portal_links = portal.select("a[onclick], a[href]") if portal else []
     return {
         "tables": len(soup.select("table")),
         "listagem": len(soup.select("table.listagem")),
@@ -123,6 +147,10 @@ def page_structure(html: str) -> dict[str, int | bool]:
             for message in ("acesso negado", "nao possui permissao", "nao tem permissao")
         ),
         "login_form": bool(soup.select_one('input[type="password"]')),
+        "period_recognized": bool(period_node and _period(text(period_node))),
+        "portal_links": len(portal_links),
+        "portal_ids": sum(bool(_course_id(str(a.get("onclick", "")))) for a in portal_links),
+        "portal_names": sum(bool(_course_name(a)) for a in portal_links),
     }
 
 
