@@ -33,3 +33,25 @@ def test_telegram_plain_text_and_api_success():
         assert "parse_mode" not in payload
         assert payload["text"] == "Nota <8> & matéria _X_"
         assert post.call_args.kwargs["timeout"] == (10, 30)
+
+
+@pytest.mark.parametrize(
+    "status,description,expected",
+    [
+        (401, "Unauthorized private-token", "token do bot recusado"),
+        (404, "Not Found private-token", "token ou endereço"),
+        (400, "Bad Request: chat not found private-chat", "chat não encontrado"),
+        (403, "Forbidden: bot was blocked by the user private-chat", "bot está bloqueado"),
+        (403, "Forbidden: bot can't initiate conversation with a user", "envie /start"),
+        (429, "Too Many Requests private-token", "limite de envios"),
+    ],
+)
+def test_api_errors_explain_required_fix_without_raw_response(status, description, expected):
+    response = Mock(status_code=status)
+    response.json.return_value = {"ok": False, "error_code": status, "description": description}
+    response.raise_for_status.side_effect = requests.HTTPError("private-token")
+    with patch("sigaansioso.telegram.requests.post", return_value=response):
+        with pytest.raises(MonitorError) as error:
+            TelegramNotifier("private-token", "private-chat").send("private-grade")
+    assert expected in str(error.value)
+    assert "private-" not in str(error.value)
