@@ -18,6 +18,7 @@ from .parsing import (
     Grade,
     has_no_grades_notice,
     page_structure,
+    parse_classroom_courses,
     parse_courses,
     parse_grades,
     report_structure,
@@ -184,6 +185,19 @@ class SigaaCrawler:
                     flush=True,
                 )
                 raise
+        self._progress("conferindo a lista completa no seletor Trocar de Turma")
+        page.locator("a[onclick], a[href]").nth(courses[0].anchor_index).click()
+        page.wait_for_load_state("domcontentloaded")
+        self._check_session(page)
+        classroom_courses = parse_classroom_courses(page.content(), courses[0].semester)
+        if classroom_courses:
+            missing = {c.key for c in courses} - {c.key for c in classroom_courses}
+            if missing:
+                raise MonitorError(
+                    "O seletor de turmas não contém todas as turmas já identificadas."
+                )
+            courses = classroom_courses
+            self.course_list_path = "/ava/index.jsf"
         self._progress(f"{len(courses)} turma(s) encontrada(s) no período {courses[0].semester}")
         result = []
         for index, course in enumerate(courses, 1):
@@ -191,12 +205,24 @@ class SigaaCrawler:
             # Atualiza tokens JSF e índices a cada disciplina; não reutiliza formulários antigos.
             self._goto(page, self.course_list_path)
             self._check_session(page)
-            fresh_courses = parse_courses(page.content(), course.semester)
+            if self.course_list_path == "/ava/index.jsf":
+                fresh_courses = parse_classroom_courses(page.content(), course.semester)
+            else:
+                fresh_courses = parse_courses(page.content(), course.semester)
             current = next((c for c in fresh_courses if c.key == course.key), None)
             if current is None:
                 raise MonitorError("Uma turma desapareceu durante a coleta; tente novamente.")
             self._progress(f"abrindo turma {index} de {len(courses)}")
-            page.locator("a[onclick], a[href]").nth(current.anchor_index).click()
+            target = page.locator("a[onclick], a[href]").nth(current.anchor_index)
+            if self.course_list_path == "/ava/index.jsf" and not target.is_visible():
+                page.get_by_role("button", name="Trocar de Turma", exact=True).click()
+                # PrimeFaces pode mover o diálogo no DOM ao abri-lo; renova o índice.
+                opened_courses = parse_classroom_courses(page.content(), course.semester)
+                current = next((c for c in opened_courses if c.key == course.key), None)
+                if current is None:
+                    raise MonitorError("Uma turma desapareceu ao abrir o seletor de disciplinas.")
+                target = page.locator("a[onclick], a[href]").nth(current.anchor_index)
+            target.click()
             page.wait_for_load_state("domcontentloaded")
             self._check_session(page)
             if not current.code:

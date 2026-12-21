@@ -1,0 +1,18 @@
+<!doctype html><html lang="pt-BR"><body>
+<a href="/sigaa/portal">Portal Discente</a>
+<button onclick="document.body.appendChild(document.getElementById('switcher'));document.getElementById('switcher').hidden=false">Trocar de Turma</button>
+<div id="switcher" hidden>
+<form id="formTurma" action="/sigaa/course" method="post">
+<input name="idTurma" type="hidden" id="selected-course">
+<script>
+function enterCourse(id) {
+  document.getElementById('selected-course').value = id;
+  document.getElementById('formTurma').submit();
+}
+</script>
+<a class="linkTurma" href="#" onclick="enterCourse('101');return false; /* {'idTurma':'101'} */"><span>MAT101 - CÁLCULO A (60h) (2026.2)</span></a>
+<a class="linkTurma" href="#" onclick="enterCourse('102');return false; /* {'idTurma':'102'} */"><span>FIS102 - FÍSICA GERAL (60h) (2026.2)</span></a>
+<a class="linkTurma" href="#" onclick="enterCourse('103');return false; /* {'idTurma':'103'} */"><span>EST103 - ESTATÍSTICA (60h) (2026.2)</span></a>
+<a class="linkTurma" href="#" onclick="enterCourse('104');return false; /* {'idTurma':'104'} */"><span>LET104 - INGLÊS (45h) (2026.2)</span></a>
+<a class="linkTurma" href="#" onclick="enterCourse('105');return false; /* {'idTurma':'105'} */"><span>CMP105 - SISTEMAS (60h) (2026.2)</span></a>
+</form></div></body></html>

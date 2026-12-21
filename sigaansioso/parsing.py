@@ -42,7 +42,11 @@ class Grade:
 
 
 def _course_id(action: str) -> re.Match | None:
-    return re.search(r"[\"']?(?:idTurma|id)[\"']?\s*[:=]\s*[\"']?(\d+)", action)
+    for field in ("idTurma", "id"):
+        match = re.search(rf"[\"']?{field}[\"']?\s*[:=]\s*[\"']?(\d+)", action)
+        if match:
+            return match
+    return None
 
 
 def _period(value: str) -> str:
@@ -61,6 +65,43 @@ def _course_name(anchor: Tag) -> re.Match | None:
         if match:
             return match
     return None
+
+
+def parse_classroom_courses(html: str, semester: str = "") -> list[Course]:
+    """O seletor da sala virtual pode incluir matrículas ausentes do resumo do portal."""
+    soup = BeautifulSoup(html, "html.parser")
+    switcher = soup.select_one("form#formTurma")
+    if switcher is None:
+        return []
+    links = switcher.select("a.linkTurma")
+    if not links:
+        raise MonitorError("Seletor Trocar de Turma presente, mas sem matrículas reconhecidas.")
+    anchors = {id(a): i for i, a in enumerate(soup.select("a[onclick], a[href]"))}
+    courses: dict[str, Course] = {}
+    for link in links:
+        name = text(link)
+        period_match = re.search(r"\((\d{4}\s*\.\s*\d+)\)\s*$", name)
+        code_match = re.match(r"([A-Za-z]+[\w.-]*\d[\w.-]*)\s*[-–]\s*(.+)", name)
+        action = str(link.get("onclick", "")) + " " + str(link.get("href", ""))
+        identifier = _course_id(action)
+        if not period_match or not code_match or not identifier or id(link) not in anchors:
+            raise MonitorError(
+                "Lista de troca de turmas incompleta; uma matrícula não foi reconhecida."
+            )
+        period = _period(period_match[1])
+        title = re.sub(r"\s*(?:\(\d+\s*h\))?\s*\(\d{4}\s*\.\s*\d+\)\s*$", "", code_match[2])
+        course = Course(identifier[1], code_match[1], title, period, anchors[id(link)])
+        previous = courses.get(course.key)
+        if previous is not None and previous.code != course.code:
+            raise MonitorError("IDs conflitantes na lista de troca de turmas; coleta interrompida.")
+        courses[course.key] = course
+    selected = semester or max(
+        (c.semester for c in courses.values()), key=lambda p: tuple(map(int, p.split(".")))
+    )
+    result = [c for c in courses.values() if c.semester == selected]
+    if not result:
+        raise MonitorError("Sem turmas no semestre configurado na lista de troca de turmas.")
+    return result
 
 
 def parse_courses(html: str, semester: str = "") -> list[Course]:

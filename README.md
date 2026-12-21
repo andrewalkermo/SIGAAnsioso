@@ -9,6 +9,11 @@ em cada disciplina. Avisa quando uma nota numérica é publicada ou alterada, in
 avaliações parciais, unidades, recuperação e médias presentes na tabela. `0,0` é uma nota;
 campos vazios e `--` ainda não são. Faltas e situação não geram notificações.
 
+Na UFBA, o resumo do Portal Discente pode mostrar menos matérias que a lista de matrículas.
+O coletor abre uma sala virtual e confere o seletor **Trocar de Turma** para consultar a lista
+completa do semestre. Se um item dessa lista não puder ser identificado, interrompe a coleta
+em vez de ignorar a matéria silenciosamente.
+
 ## Por que consultar cada matéria?
 
 O SIGAA possui um relatório em **Ensino → Consultar Minhas Notas**, mas a disponibilidade

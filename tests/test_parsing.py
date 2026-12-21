@@ -6,6 +6,7 @@ from sigaansioso.errors import MonitorError
 from sigaansioso.parsing import (
     Course,
     page_structure,
+    parse_classroom_courses,
     parse_courses,
     parse_grades,
     report_structure,
@@ -15,6 +16,54 @@ from sigaansioso.parsing import (
 
 FIXTURES = Path(__file__).parent / "fixtures"
 COURSE = Course("101", "MAT101", "CÁLCULO A", "2026.2")
+
+
+def test_switcher_discovers_five_courses_including_those_missing_from_portal():
+    courses = parse_classroom_courses((FIXTURES / "classroom_courses.html").read_text())
+    assert [c.id for c in courses] == ["101", "102", "103", "104", "105"]
+    assert courses[2].code == "EST103" and courses[2].name == "ESTATÍSTICA"
+    assert courses[3].name == "INGLÊS"
+    assert courses[0].anchor_index == 1
+
+
+def test_switcher_does_not_silently_skip_a_course_with_unknown_id():
+    html = (
+        (FIXTURES / "classroom_courses.html")
+        .read_text()
+        .replace("'idTurma':'103'", "'other':'103'")
+    )
+    with pytest.raises(MonitorError, match="matrícula não foi reconhecida"):
+        parse_classroom_courses(html)
+
+
+def test_specific_course_id_has_priority_over_other_jsf_id():
+    html = (
+        (FIXTURES / "classroom_courses.html")
+        .read_text()
+        .replace("{'idTurma':'103'}", "{'id':'101', 'idTurma':'103'}")
+    )
+    courses = parse_classroom_courses(html)
+    assert [c.id for c in courses] == ["101", "102", "103", "104", "105"]
+
+
+def test_switcher_rejects_conflicting_ids():
+    html = (
+        (FIXTURES / "classroom_courses.html")
+        .read_text()
+        .replace("'idTurma':'103'", "'idTurma':'102'")
+    )
+    with pytest.raises(MonitorError, match="IDs conflitantes"):
+        parse_classroom_courses(html)
+
+
+def test_switcher_respects_configured_semester():
+    with pytest.raises(MonitorError, match="semestre configurado"):
+        parse_classroom_courses((FIXTURES / "classroom_courses.html").read_text(), "2026.1")
+
+
+def test_existing_but_unrecognized_switcher_does_not_allow_partial_portal_fallback():
+    with pytest.raises(MonitorError, match="sem matrículas reconhecidas"):
+        parse_classroom_courses('<form id="formTurma"><div>Outro layout</div></form>')
 
 
 def test_courses_use_latest_academic_period_and_stable_ids():

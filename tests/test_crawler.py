@@ -51,10 +51,18 @@ def test_public_get_does_not_retry_forever():
 
 
 @pytest.mark.parametrize("popup", [False, True])
-@pytest.mark.parametrize("portal", [False, True, "names-only", "empty-first"])
+@pytest.mark.parametrize("portal", [False, True, "names-only", "empty-first", "partial-portal"])
 def test_browser_login_classes_and_individual_grades(popup, portal):
     courses = (FIXTURES / "courses.html").read_text()
     portal_courses = (FIXTURES / "portal_courses.html").read_text()
+    classroom_courses = (FIXTURES / "classroom_courses.html").read_text()
+    if portal == "partial-portal":
+        portal_courses = portal_courses.replace(
+            "</tbody>",
+            """<tr><td><a href="#"
+            onclick="enterCourse('105');return false; /* {'idTurma':'105'} */">
+            CMP105 - SISTEMAS</a></td></tr></tbody>""",
+        )
     if portal == "names-only":
         portal_courses = portal_courses.replace("MAT101 - ", "").replace("FIS102 - ", "")
     grades = (FIXTURES / "grades.html").read_text()
@@ -66,6 +74,18 @@ def test_browser_login_classes_and_individual_grades(popup, portal):
         timeout_seconds=5,
     )
     state = {"logged_in": False, "active_course": None, "visited": []}
+    codes = {"101": "MAT101", "102": "FIS102", "103": "EST103", "104": "LET104", "105": "CMP105"}
+
+    def classroom_page():
+        code = codes[state["active_course"]]
+        target = 'target="_blank"' if popup else ""
+        menu = f"""<div id="linkCodigoTurma">{code} -</div>
+            <button onclick="document.getElementById('students').hidden=false">Alunos</button>
+            <div id="students" hidden><a href="/sigaa/grades" {target}>
+            <div class="itemMenu">Ver Notas</div></a></div>"""
+        if portal == "partial-portal":
+            return classroom_courses.replace("</body>", menu + "</body>")
+        return menu
 
     def handle(route):
         request = route.request
@@ -87,17 +107,15 @@ def test_browser_login_classes_and_individual_grades(popup, portal):
             body = portal_courses
         elif path == "/sigaa/course":
             state["active_course"] = parse_qs(request.post_data)["idTurma"][0]
-            code = "MAT101" if state["active_course"] == "101" else "FIS102"
-            target = 'target="_blank"' if popup else ""
-            body = f"""<div id="linkCodigoTurma">{code} -</div>
-            <button onclick="document.getElementById('students').hidden=false">Alunos</button>
-            <div id="students" hidden><a href="/sigaa/grades" {target}>
-            <div class="itemMenu">Ver Notas</div></a></div>"""
+            body = classroom_page()
+        elif path == "/sigaa/ava/index.jsf":
+            assert portal == "partial-portal"
+            body = classroom_page()
         elif path == "/sigaa/grades":
             state["visited"].append(state["active_course"])
             body = grades
-            if state["active_course"] == "102":
-                body = body.replace("MAT101", "FIS102").replace("CÁLCULO A", "FÍSICA GERAL")
+            if state["active_course"] != "101":
+                body = body.replace("MAT101", codes[state["active_course"]])
             elif portal == "empty-first":
                 body = """<p id="linkCodigoTurma">MAT101 - </p><div id="conteudo">
                 <ul class="warning"><li>Ainda não foram lançadas notas.</li></ul></div>"""
@@ -115,13 +133,18 @@ def test_browser_login_classes_and_individual_grades(popup, portal):
             crawler = SigaaCrawler(settings)
             crawler._login(page)
             collected = crawler._collect(page)
-            assert [c.id for c, _ in collected] == ["101", "102"]
-            assert state["visited"] == ["101", "102"]
+            expected = (
+                ["101", "102", "103", "104", "105"]
+                if portal == "partial-portal"
+                else ["101", "102"]
+            )
+            assert [c.id for c, _ in collected] == expected
+            assert state["visited"] == expected
             if portal == "empty-first":
                 assert collected[0][1] == []
                 assert collected[1][1][0].value == "8.5"
             else:
-                assert [values[0].value for _, values in collected] == ["8.5", "8.5"]
+                assert [values[0].value for _, values in collected] == ["8.5"] * len(expected)
             assert len(context.pages) == 1
         finally:
             browser.close()
