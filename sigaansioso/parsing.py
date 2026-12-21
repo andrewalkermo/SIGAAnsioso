@@ -107,10 +107,15 @@ def parse_courses(html: str, semester: str = "") -> list[Course]:
                 if not match:
                     continue
                 code_match = _course_name(anchor)
-                if not code_match:
+                name = text(anchor)
+                if not code_match and (not name or normalized(name) in {"entrar", "acessar"}):
                     continue
                 course = Course(
-                    match[1], code_match[1], code_match[2], portal_period, anchors[id(anchor)]
+                    match[1],
+                    code_match[1] if code_match else "",
+                    code_match[2] if code_match else name,
+                    portal_period,
+                    anchors[id(anchor)],
                 )
                 courses[course.key] = course
     if not courses:
@@ -124,6 +129,21 @@ def parse_courses(html: str, semester: str = "") -> list[Course]:
     if not result:
         raise MonitorError("Sem turmas no semestre configurado. Confira SIGAA_SEMESTER.")
     return result
+
+
+def resolve_classroom_course(html: str, course: Course) -> Course:
+    soup = BeautifulSoup(html, "html.parser")
+    code_node = soup.select_one("#linkCodigoTurma")
+    match = (
+        re.match(r"([A-Za-z]+[\w.-]*\d[\w.-]*)\s*(?:[-–:]|$)", text(code_node))
+        if code_node
+        else None
+    )
+    if not match:
+        raise MonitorError("Código da disciplina não identificado no cabeçalho da turma virtual.")
+    if course.code and match[1].upper() != course.code.upper():
+        raise MonitorError("A turma virtual aberta não corresponde à disciplina solicitada.")
+    return Course(course.id, match[1], course.name, course.semester, course.anchor_index)
 
 
 def page_structure(html: str) -> dict[str, int | bool]:

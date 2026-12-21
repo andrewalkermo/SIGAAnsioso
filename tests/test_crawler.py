@@ -33,10 +33,12 @@ def test_navigation_failure_reports_stage_without_raw_credentials():
 
 
 @pytest.mark.parametrize("popup", [False, True])
-@pytest.mark.parametrize("portal", [False, True])
+@pytest.mark.parametrize("portal", [False, True, "names-only"])
 def test_browser_login_classes_and_individual_grades(popup, portal):
     courses = (FIXTURES / "courses.html").read_text()
     portal_courses = (FIXTURES / "portal_courses.html").read_text()
+    if portal == "names-only":
+        portal_courses = portal_courses.replace("MAT101 - ", "").replace("FIS102 - ", "")
     grades = (FIXTURES / "grades.html").read_text()
     settings = Settings(
         base_url="https://sigaa.example.test/sigaa",
@@ -67,8 +69,9 @@ def test_browser_login_classes_and_individual_grades(popup, portal):
             body = portal_courses
         elif path == "/sigaa/course":
             state["active_course"] = parse_qs(request.post_data)["idTurma"][0]
+            code = "MAT101" if state["active_course"] == "101" else "FIS102"
             target = 'target="_blank"' if popup else ""
-            body = f"""<div id="linkCodigoTurma">Turma</div>
+            body = f"""<div id="linkCodigoTurma">{code} -</div>
             <button onclick="document.getElementById('students').hidden=false">Alunos</button>
             <div id="students" hidden><a href="/sigaa/grades" {target}>
             <div class="itemMenu">Ver Notas</div></a></div>"""

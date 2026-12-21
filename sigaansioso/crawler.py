@@ -10,7 +10,14 @@ from playwright.sync_api import Page, sync_playwright
 
 from .config import Settings
 from .errors import MonitorError
-from .parsing import Course, Grade, page_structure, parse_courses, parse_grades
+from .parsing import (
+    Course,
+    Grade,
+    page_structure,
+    parse_courses,
+    parse_grades,
+    resolve_classroom_course,
+)
 
 
 class SigaaCrawler:
@@ -167,6 +174,8 @@ class SigaaCrawler:
             page.locator("a[onclick], a[href]").nth(current.anchor_index).click()
             page.wait_for_load_state("domcontentloaded")
             self._check_session(page)
+            if not current.code:
+                current = resolve_classroom_course(page.content(), current)
             grades_link = page.get_by_text(re.compile(r"^\s*Ver Notas\s*$", re.I))
             self._progress("abrindo menu Ver Notas")
             if grades_link.count() and not grades_link.first.is_visible():

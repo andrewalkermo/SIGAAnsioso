@@ -3,7 +3,13 @@ from pathlib import Path
 import pytest
 
 from sigaansioso.errors import MonitorError
-from sigaansioso.parsing import Course, page_structure, parse_courses, parse_grades
+from sigaansioso.parsing import (
+    Course,
+    page_structure,
+    parse_courses,
+    parse_grades,
+    resolve_classroom_course,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 COURSE = Course("101", "MAT101", "CÁLCULO A", "2026.2")
@@ -43,6 +49,22 @@ def test_portal_handles_unquoted_ids_and_course_name_outside_link():
     assert courses[0].id == "101"
     assert courses[0].code == "MAT101"
     assert courses[0].semester == "2026.2"
+
+
+def test_portal_without_codes_resolves_code_inside_virtual_classroom():
+    html = (FIXTURES / "portal_courses.html").read_text().replace("MAT101 - ", "")
+    course = parse_courses(html)[0]
+    assert course.id == "101" and course.code == "" and course.name == "CÁLCULO A"
+    resolved = resolve_classroom_course('<a id="linkCodigoTurma">MAT101 -</a>', course)
+    assert resolved.code == "MAT101"
+    assert resolved.key == course.key
+
+
+def test_classroom_code_is_required_and_must_match_known_course():
+    with pytest.raises(MonitorError):
+        resolve_classroom_course('<a id="linkCodigoTurma">FIS102 -</a>', COURSE)
+    with pytest.raises(MonitorError):
+        resolve_classroom_course("<h2>Bem-vindo</h2>", COURSE)
 
 
 def test_structural_diagnostics_do_not_return_student_data():
