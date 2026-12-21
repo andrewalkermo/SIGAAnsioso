@@ -2,6 +2,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup, Tag
 
@@ -199,6 +200,28 @@ def report_structure(html: str) -> dict:
         ][:30],
         "empty_notices": list(dict.fromkeys(messages))[:5],
     }
+
+
+def sanitized_layout(html: str) -> str:
+    """Captura opcional de suporte: remove formulários sensíveis, scripts e tokens de URL."""
+    soup = BeautifulSoup(html, "html.parser")
+    for node in soup.select("script, style, input, textarea, meta"):
+        node.decompose()
+    for node in soup.find_all(True):
+        for key in list(node.attrs):
+            if key.lower().startswith("on"):
+                del node.attrs[key]
+        for key in ("href", "src", "action"):
+            if key not in node.attrs:
+                continue
+            value = urlsplit(str(node[key]))
+            if value.scheme.lower() in {"javascript", "data"}:
+                del node.attrs[key]
+                continue
+            node[key] = urlunsplit(
+                (value.scheme, value.netloc, value.path.split(";jsessionid", 1)[0], "", "")
+            )
+    return str(soup)
 
 
 def _grid(rows: list[Tag]) -> list[list[Tag | None]]:

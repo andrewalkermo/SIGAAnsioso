@@ -10,6 +10,7 @@ from sigaansioso.parsing import (
     parse_grades,
     report_structure,
     resolve_classroom_course,
+    sanitized_layout,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -83,6 +84,15 @@ def test_report_diagnostics_exclude_student_and_grade_rows():
     assert structure["grade_tables"] == 1
     assert "Discente de teste" not in str(structure)
     assert "8,50" not in str(structure)
+
+
+def test_debug_layout_removes_form_values_scripts_and_url_tokens():
+    html = """<script>private-script</script><input value="private-password">
+    <textarea>private-text</textarea><a onclick="private-handler()"
+    href="/sigaa/report.jsf;jsessionid=private-session?token=private-token">Ver Notas</a>"""
+    result = sanitized_layout(html)
+    assert "private-" not in result
+    assert "Ver Notas" in result and "/sigaa/report.jsf" in result
 
 
 @pytest.mark.parametrize(

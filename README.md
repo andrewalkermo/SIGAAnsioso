@@ -117,6 +117,10 @@ Para conferir o envio com uma nota que já foi publicada, marque **notify_curren
 os agendamentos seguintes continuam avisando apenas as mudanças. O histórico é preservado.
 Marque **check_general_access** para também verificar o acesso do seu perfil ao relatório
 **Ensino → Consultar Minhas Notas**, com o resultado no log da execução.
+Para investigar mudanças de layout, **debug_layout** permite salvar, em caso de falha, uma
+cópia da tela em um artefato privado retido por um dia. Remove scripts, campos de formulário
+e parâmetros de URL; o conteúdo visível da tela pode conter dados acadêmicos. Essa opção
+fica desativada por padrão.
 
 Enquanto algum dos quatro Secrets obrigatórios não estiver preenchido, o workflow informa
 o que falta no resumo da execução e não tenta fazer login nem consultar notas. Depois de
@@ -160,7 +164,7 @@ monitor para outra máquina. Use só um monitor ativo por conta/estado para evit
   ao persistir o artefato, tem limite semelhante.
 - O estado usa escrita atômica e permissão `0600`, com trava para execuções locais simultâneas.
   Trocar conta, instância ou matrícula exige outro arquivo de estado.
-- Não salva cookies, capturas ou HTML da sessão. Logs normais mostram contagens, sem notas,
+- Por padrão não salva cookies, capturas ou HTML da sessão. Logs normais mostram contagens, sem notas,
   senhas ou tokens. O estado guarda disciplinas, notas e mensagens pendentes.
 - Suporte inicial ao login direto do SIGAA e tabelas numéricas. SSO, CAPTCHA, autenticação em
   duas etapas, primeiro acesso, confirmações obrigatórias, notas por conceito ou layouts

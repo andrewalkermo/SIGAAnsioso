@@ -6,6 +6,10 @@ on:
     - cron: '17,47 * * * *'
   workflow_dispatch:
     inputs:
+      debug_layout:
+        description: 'Em falha, salvar diagnóstico privado da tela sem campos de formulário'
+        type: boolean
+        default: false
       check_general_access:
         description: 'Verificar também o acesso a Ensino → Consultar Minhas Notas'
         type: boolean
@@ -114,6 +118,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MONITOR_NOTIFY_EXISTING: ${{ vars.MONITOR_NOTIFY_EXISTING || 'false' }}
           NOTIFY_CURRENT: ${{ inputs.notify_current || false }}
+          MONITOR_DEBUG_LAYOUT: ${{ inputs.debug_layout || false }}
         run: |
           if [ "$NOTIFY_CURRENT" = "true" ]; then
             python -m sigaansioso --notify-current
@@ -129,6 +134,13 @@ jobs:
           SIGAA_PASSWORD: ${{ secrets.SIGAA_PASSWORD }}
           SIGAA_REGISTRATION: ${{ secrets.SIGAA_REGISTRATION }}
         run: python -m sigaansioso --diagnose
+      - name: Salvar diagnóstico solicitado
+        if: always() && inputs.debug_layout && hashFiles('diagnostics/*.html') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigaansioso-diagnostics
+          path: diagnostics/*.html
+          retention-days: 1
       - name: Persistir estado e mensagens pendentes
         # Também preserva a fila quando o envio ao Telegram falha.
         if: always() && hashFiles('data/state.json') != ''

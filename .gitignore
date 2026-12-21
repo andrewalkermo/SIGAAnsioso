@@ -10,6 +10,7 @@ __pycache__/
 settings.toml
 .secrets.toml
 data/
+diagnostics/
 dist/
 build/
 playwright-report/

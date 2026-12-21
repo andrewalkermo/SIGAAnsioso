@@ -1,8 +1,10 @@
 import json
+import os
 import re
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
@@ -19,6 +21,7 @@ from .parsing import (
     parse_grades,
     report_structure,
     resolve_classroom_course,
+    sanitized_layout,
 )
 
 
@@ -27,6 +30,17 @@ class SigaaCrawler:
         self.settings = settings
         self.stage = "inicialização do navegador"
         self.course_list_path = "/portais/discente/turmas.jsf"
+        self.download_count = 0
+        self.document_types: set[str] = set()
+
+    def _observe_page(self, page: Page) -> None:
+        page.on("download", lambda _: setattr(self, "download_count", self.download_count + 1))
+
+    def _observe_response(self, response) -> None:
+        if response.request.resource_type == "document":
+            mime = response.headers.get("content-type", "").split(";", 1)[0]
+            if mime in {"text/html", "application/pdf", "application/octet-stream"}:
+                self.document_types.add(mime)
 
     def _progress(self, stage: str) -> None:
         self.stage = stage
@@ -79,6 +93,8 @@ class SigaaCrawler:
                 browser = playwright.chromium.launch(headless=self.settings.headless)
                 try:
                     context = browser.new_context(locale="pt-BR")
+                    context.on("page", self._observe_page)
+                    context.on("response", self._observe_response)
                     page = context.new_page()
                     page.set_default_timeout(self.settings.timeout_seconds * 1000)
                     yield page
@@ -218,9 +234,20 @@ class SigaaCrawler:
             page.wait_for_timeout(100)
         for candidate in page.context.pages:
             for frame in candidate.frames:
+                if os.environ.get("MONITOR_DEBUG_LAYOUT", "").lower() == "true":
+                    directory = Path("diagnostics")
+                    directory.mkdir(exist_ok=True)
+                    index = len(list(directory.glob("report-layout-*.html")))
+                    (directory / f"report-layout-{index}.html").write_text(
+                        sanitized_layout(frame.content())
+                    )
                 print(
                     "SIGAA: estrutura do relatório: "
                     + json.dumps(report_structure(frame.content()), ensure_ascii=False),
                     flush=True,
                 )
+        print(
+            f"SIGAA: downloads={self.download_count}; documentos={sorted(self.document_types)}.",
+            flush=True,
+        )
         raise MonitorError("O SIGAA não apresentou o relatório de notas no tempo esperado.")
