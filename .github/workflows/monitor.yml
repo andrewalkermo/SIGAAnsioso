@@ -6,6 +6,10 @@ on:
     - cron: '17,47 * * * *'
   workflow_dispatch:
     inputs:
+      check_general_access:
+        description: 'Verificar também o acesso a Ensino → Consultar Minhas Notas'
+        type: boolean
+        default: false
       notify_current:
         description: 'Enviar uma vez as notas atuais do período, preservando o histórico'
         type: boolean
@@ -116,6 +120,15 @@ jobs:
           else
             python -m sigaansioso
           fi
+      - name: Verificar acesso ao relatório geral
+        if: always() && inputs.check_general_access
+        continue-on-error: true
+        env:
+          SIGAA_BASE_URL: ${{ vars.SIGAA_BASE_URL || 'https://sigaa.ufba.br/sigaa' }}
+          SIGAA_USERNAME: ${{ secrets.SIGAA_USERNAME }}
+          SIGAA_PASSWORD: ${{ secrets.SIGAA_PASSWORD }}
+          SIGAA_REGISTRATION: ${{ secrets.SIGAA_REGISTRATION }}
+        run: python -m sigaansioso --diagnose
       - name: Persistir estado e mensagens pendentes
         # Também preserva a fila quando o envio ao Telegram falha.
         if: always() && hashFiles('data/state.json') != ''

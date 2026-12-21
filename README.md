@@ -115,6 +115,8 @@ Unidade 1 / Primeira prova: 8 → 9.5
 Para conferir o envio com uma nota que já foi publicada, marque **notify_current** em
 **Run workflow**. Essa execução envia as notas atuais do período como "Nota consultada";
 os agendamentos seguintes continuam avisando apenas as mudanças. O histórico é preservado.
+Marque **check_general_access** para também verificar o acesso do seu perfil ao relatório
+**Ensino → Consultar Minhas Notas**, com o resultado no log da execução.
 
 Enquanto algum dos quatro Secrets obrigatórios não estiver preenchido, o workflow informa
 o que falta no resumo da execução e não tenta fazer login nem consultar notas. Depois de

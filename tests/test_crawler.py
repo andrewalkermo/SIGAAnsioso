@@ -1,9 +1,10 @@
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs
 
 import pytest
 from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 from sigaansioso.config import Settings
@@ -30,6 +31,23 @@ def test_navigation_failure_reports_stage_without_raw_credentials():
     assert "ERR_CONNECTION_TIMED_OUT" in str(error.value)
     assert "private-" not in str(error.value)
     assert "example.test" not in str(error.value)
+
+
+def test_public_get_is_retried_once_on_timeout():
+    page = Mock(url="https://sigaa.example.test/sigaa/verTelaLogin.do")
+    page.goto.side_effect = [PlaywrightTimeout("private-url"), Mock(status=200)]
+    settings = Settings(base_url="https://sigaa.example.test/sigaa", request_delay_seconds=0)
+    SigaaCrawler(settings)._goto(page, "/verTelaLogin.do")
+    assert page.goto.call_count == 2
+
+
+def test_public_get_does_not_retry_forever():
+    page = Mock(url="https://sigaa.example.test/sigaa/verTelaLogin.do")
+    page.goto.side_effect = PlaywrightTimeout("private-url")
+    settings = Settings(base_url="https://sigaa.example.test/sigaa", request_delay_seconds=0)
+    with pytest.raises(PlaywrightTimeout):
+        SigaaCrawler(settings)._goto(page, "/verTelaLogin.do")
+    assert page.goto.call_count == 2
 
 
 @pytest.mark.parametrize("popup", [False, True])

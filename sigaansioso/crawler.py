@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from .config import Settings
 from .errors import MonitorError
@@ -93,7 +94,13 @@ class SigaaCrawler:
 
     def _goto(self, page: Page, path: str) -> None:
         self._progress(f"abrindo {path}")
-        response = page.goto(self.settings.base_url + path, wait_until="domcontentloaded")
+        try:
+            response = page.goto(self.settings.base_url + path, wait_until="domcontentloaded")
+        except PlaywrightTimeout:
+            # Apenas GET é repetido. Nunca repete automaticamente o formulário com a senha.
+            self._progress(f"nova tentativa de abertura de {path}")
+            time.sleep(self.settings.request_delay_seconds)
+            response = page.goto(self.settings.base_url + path, wait_until="domcontentloaded")
         if response is None or response.status >= 400:
             raise MonitorError("SIGAA indisponível ou sem permissão para consultar a página.")
         if urlsplit(page.url).netloc != urlsplit(self.settings.base_url).netloc:
