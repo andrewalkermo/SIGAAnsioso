@@ -6,6 +6,10 @@ on:
     - cron: '17,47 * * * *'
   workflow_dispatch:
     inputs:
+      notify_current:
+        description: 'Enviar uma vez as notas atuais do período, preservando o histórico'
+        type: boolean
+        default: false
       reset_state:
         description: 'Ignorar o estado anterior e criar uma nova referência (não recupera avisos perdidos)'
         type: boolean
@@ -105,7 +109,13 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MONITOR_NOTIFY_EXISTING: ${{ vars.MONITOR_NOTIFY_EXISTING || 'false' }}
-        run: python -m sigaansioso
+          NOTIFY_CURRENT: ${{ inputs.notify_current || false }}
+        run: |
+          if [ "$NOTIFY_CURRENT" = "true" ]; then
+            python -m sigaansioso --notify-current
+          else
+            python -m sigaansioso
+          fi
       - name: Persistir estado e mensagens pendentes
         # Também preserva a fila quando o envio ao Telegram falha.
         if: always() && hashFiles('data/state.json') != ''

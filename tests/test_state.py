@@ -52,6 +52,23 @@ def test_new_course_is_not_silenced_after_baseline():
     assert changes == 1
 
 
+def test_notify_current_sends_saved_grades_once_without_resetting_history():
+    initial, _ = prepare_state(None, collect("8") + collect("9", OTHER), "scope")
+    current, changes = prepare_state(initial, collect("8"), "scope", notify_current=True)
+    assert changes == 1
+    assert "Nota consultada" in current["pending"][0]
+    assert OTHER.key in current["courses"]
+    assert current["courses"][COURSE.key] == initial["courses"][COURSE.key]
+    _, changes = prepare_state(current, collect("8"), "scope")
+    assert changes == 0
+
+
+def test_notify_current_also_sends_on_first_run():
+    state, changes = prepare_state(None, collect("8"), "scope", notify_current=True)
+    assert changes == 1
+    assert len(state["pending"]) == 1
+
+
 def test_notification_failure_preserves_queue_and_acknowledges_each_delivery(tmp_path):
     path = tmp_path / "state.json"
     state, _ = prepare_state(

@@ -17,7 +17,7 @@ from .state import (
 from .telegram import TelegramNotifier
 
 
-def run_once(settings: Settings, *, dry_run: bool = False) -> None:
+def run_once(settings: Settings, *, dry_run: bool = False, notify_current: bool = False) -> None:
     with state_lock(settings.state_file):
         scope = account_scope(settings)
         previous = load_state(settings.state_file, scope)
@@ -32,6 +32,7 @@ def run_once(settings: Settings, *, dry_run: bool = False) -> None:
             collected,
             scope,
             notify_existing=settings.notify_existing,
+            notify_current=notify_current,
         )
         if dry_run:
             print(
@@ -52,6 +53,11 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Consulta sem enviar ou salvar notas.")
     mode.add_argument("--test-telegram", action="store_true", help="Envia uma mensagem de teste.")
+    mode.add_argument(
+        "--notify-current",
+        action="store_true",
+        help="Envia uma vez as notas atuais do período, preservando o histórico.",
+    )
     mode.add_argument(
         "--diagnose",
         action="store_true",
@@ -79,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         while True:
             try:
-                run_once(settings, dry_run=args.dry_run)
+                run_once(settings, dry_run=args.dry_run, notify_current=args.notify_current)
             except (MonitorError, OSError) as error:
                 if args.watch is None:
                     raise

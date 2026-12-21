@@ -93,6 +93,7 @@ def prepare_state(
     scope: str,
     *,
     notify_existing: bool = False,
+    notify_current: bool = False,
 ) -> tuple[dict, int]:
     if not collected:
         raise MonitorError("Coleta vazia; o estado anterior será preservado.")
@@ -112,10 +113,14 @@ def prepare_state(
         updated = copy.deepcopy(old)
         for grade in grades:
             before = old.get(grade.id, {}).get("value")
-            if grade.value is not None and grade.value != before:
-                if previous is not None or notify_existing:
-                    kind = "Nova nota" if before is None else "Nota alterada"
-                    change = grade.value if before is None else f"{before} → {grade.value}"
+            if grade.value is not None and (grade.value != before or notify_current):
+                if previous is not None or notify_existing or notify_current:
+                    if notify_current:
+                        kind = "Nota consultada"
+                        change = grade.value
+                    else:
+                        kind = "Nova nota" if before is None else "Nota alterada"
+                        change = grade.value if before is None else f"{before} → {grade.value}"
                     # Limita campos do portal para respeitar o tamanho de mensagem do Telegram.
                     state["pending"].append(
                         f"{kind} no SIGAA\n{course.code[:100]} — {course.name[:500]}\n"

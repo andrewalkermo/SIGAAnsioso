@@ -134,3 +134,13 @@ def test_telegram_test_does_not_need_sigaa_credentials():
     ):
         assert main(["--test-telegram"]) == 0
         telegram.return_value.send.assert_called_once()
+
+
+def test_cli_notify_current_is_a_single_run():
+    settings = Settings(username="test", password="test", bot_token="test", chat_id="test")
+    with (
+        patch("sigaansioso.cli.load_settings", return_value=settings),
+        patch("sigaansioso.cli.run_once") as run,
+    ):
+        assert main(["--notify-current"]) == 0
+        run.assert_called_once_with(settings, dry_run=False, notify_current=True)

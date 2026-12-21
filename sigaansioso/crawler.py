@@ -15,6 +15,11 @@ from .parsing import Course, Grade, parse_courses, parse_grades
 class SigaaCrawler:
     def __init__(self, settings: Settings):
         self.settings = settings
+        self.stage = "inicialização do navegador"
+
+    def _progress(self, stage: str) -> None:
+        self.stage = stage
+        print(f"SIGAA: {stage}.", flush=True)
 
     def collect(self) -> list[tuple[Course, list[Grade]]]:
         with self._session() as page:
@@ -68,14 +73,17 @@ class SigaaCrawler:
                     yield page
                 finally:
                     browser.close()
-        except PlaywrightError:
+        except PlaywrightError as error:
             # Erros do navegador podem conter URLs de sessão e valores de formulários.
+            network_error = re.search(r"\bnet::ERR_[A-Z0-9_]+", str(error))
+            category = network_error[0] if network_error else type(error).__name__
             raise MonitorError(
-                "Falha na navegação do SIGAA. Confira rede, credenciais e instalação do Chromium. "
+                f"Falha na navegação do SIGAA na etapa '{self.stage}' ({category}). "
                 "Use SIGAA_HEADLESS=false localmente para observar a navegação."
             ) from None
 
     def _goto(self, page: Page, path: str) -> None:
+        self._progress(f"abrindo {path}")
         response = page.goto(self.settings.base_url + path, wait_until="domcontentloaded")
         if response is None or response.status >= 400:
             raise MonitorError("SIGAA indisponível ou sem permissão para consultar a página.")
@@ -110,8 +118,10 @@ class SigaaCrawler:
 
     def _login(self, page: Page) -> None:
         self._goto(page, "/verTelaLogin.do")
+        self._progress("preenchendo formulário de login")
         page.locator('input[name="user.login"]').fill(self.settings.username)
         page.locator('input[name="user.senha"]').fill(self.settings.password)
+        self._progress("enviando formulário de login")
         page.locator('form[name="loginForm"] input[type="submit"]').click()
         page.wait_for_load_state("domcontentloaded")
         self._check_session(page)
@@ -122,8 +132,9 @@ class SigaaCrawler:
 
     def _collect(self, page: Page) -> list[tuple[Course, list[Grade]]]:
         courses = parse_courses(page.content(), self.settings.semester)
+        self._progress(f"{len(courses)} turma(s) encontrada(s) no período {courses[0].semester}")
         result = []
-        for course in courses:
+        for index, course in enumerate(courses, 1):
             time.sleep(self.settings.request_delay_seconds)
             # Atualiza tokens JSF e índices a cada disciplina; não reutiliza formulários antigos.
             self._goto(page, "/portais/discente/turmas.jsf")
@@ -132,13 +143,16 @@ class SigaaCrawler:
             current = next((c for c in fresh_courses if c.key == course.key), None)
             if current is None:
                 raise MonitorError("Uma turma desapareceu durante a coleta; tente novamente.")
+            self._progress(f"abrindo turma {index} de {len(courses)}")
             page.locator("a[onclick], a[href]").nth(current.anchor_index).click()
             page.wait_for_load_state("domcontentloaded")
             self._check_session(page)
             grades_link = page.get_by_text(re.compile(r"^\s*Ver Notas\s*$", re.I))
+            self._progress("abrindo menu Ver Notas")
             if grades_link.count() and not grades_link.first.is_visible():
                 page.get_by_text("Alunos", exact=True).first.click()
             grades_link.first.click()
+            self._progress("aguardando relatório de notas")
             report_page = self._wait_report(page)
             grades = parse_grades(report_page.content(), current, self.settings.registration)
             result.append((current, grades))

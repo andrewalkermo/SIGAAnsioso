@@ -1,7 +1,9 @@
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from sigaansioso.config import Settings
@@ -12,6 +14,21 @@ FIXTURES = Path(__file__).parent / "fixtures"
 LOGIN = """<form name="loginForm" action="/sigaa/logar.do" method="post">
 <input name="user.login"><input name="user.senha" type="password">
 <input type="submit" value="Entrar"></form>"""
+
+
+def test_navigation_failure_reports_stage_without_raw_credentials():
+    with patch(
+        "sigaansioso.crawler.sync_playwright",
+        side_effect=PlaywrightError(
+            "https://example.test/?token=private-token net::ERR_CONNECTION_TIMED_OUT private-password"
+        ),
+    ):
+        with pytest.raises(MonitorError) as error:
+            SigaaCrawler(Settings()).collect()
+    assert "inicialização do navegador" in str(error.value)
+    assert "ERR_CONNECTION_TIMED_OUT" in str(error.value)
+    assert "private-" not in str(error.value)
+    assert "example.test" not in str(error.value)
 
 
 @pytest.mark.parametrize("popup", [False, True])

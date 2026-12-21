@@ -57,6 +57,7 @@ O arquivo é ignorado pelo Git. Variáveis de ambiente têm prioridade sobre o T
 python -m sigaansioso --test-telegram  # Testa somente o Telegram
 python -m sigaansioso --diagnose       # Verifica o relatório geral do seu perfil
 python -m sigaansioso --dry-run        # Consulta por matéria, sem enviar nem salvar notas
+python -m sigaansioso --notify-current # Envia as notas atuais uma vez, preservando o histórico
 python -m sigaansioso                  # Uma verificação
 python -m sigaansioso --watch 1800     # Repete a cada 30 min, após terminar a consulta anterior
 ```
@@ -110,6 +111,10 @@ Unidade 1 / Primeira prova: 8 → 9.5
    `MONITOR_NOTIFY_EXISTING`. A URL padrão é `https://sigaa.ufba.br/sigaa`.
 4. Habilite o Actions e execute **Actions → Monitorar notas → Run workflow** na branch padrão.
    Deixe `reset_state` desmarcado no uso normal.
+
+Para conferir o envio com uma nota que já foi publicada, marque **notify_current** em
+**Run workflow**. Essa execução envia as notas atuais do período como "Nota consultada";
+os agendamentos seguintes continuam avisando apenas as mudanças. O histórico é preservado.
 
 Enquanto algum dos quatro Secrets obrigatórios não estiver preenchido, o workflow informa
 o que falta no resumo da execução e não tenta fazer login nem consultar notas. Depois de
