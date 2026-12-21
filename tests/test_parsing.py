@@ -69,6 +69,14 @@ def test_classroom_code_is_required_and_must_match_known_course():
         resolve_classroom_course("<h2>Bem-vindo</h2>", COURSE)
 
 
+def test_explicit_no_grades_notice_is_a_valid_empty_course():
+    html = """<p id="linkCodigoTurma">MAT101 - </p><div id="conteudo">
+    <ul class="warning"><li>Ainda não foram lançadas notas.</li></ul></div>"""
+    assert parse_grades(html, COURSE) == []
+    with pytest.raises(MonitorError):
+        parse_grades(html.replace("MAT101", "FIS102"), COURSE)
+
+
 def test_structural_diagnostics_do_not_return_student_data():
     structure = page_structure(
         '<div id="turmas-portal">private-name private-grade</div>'

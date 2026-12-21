@@ -147,6 +147,18 @@ def resolve_classroom_course(html: str, course: Course) -> Course:
     return Course(course.id, match[1], course.name, course.semester, course.anchor_index)
 
 
+def has_no_grades_notice(html: str, course: Course) -> bool:
+    soup = BeautifulSoup(html, "html.parser")
+    notices = {normalized(text(node)).rstrip(".! ") for node in soup.select("ul.warning li")}
+    if "ainda nao foram lancadas notas" not in notices:
+        return False
+    try:
+        resolve_classroom_course(html, course)
+    except MonitorError:
+        return False
+    return True
+
+
 def page_structure(html: str) -> dict[str, int | bool]:
     """Somente contagens e marcadores conhecidos; nunca retorna texto ou valores do aluno."""
     soup = BeautifulSoup(html, "html.parser")
@@ -183,7 +195,7 @@ def report_structure(html: str) -> dict:
         value = text(node)
         folded = normalized(value)
         if len(value) <= 300 and any(
-            w in folded for w in ("nenhum", "nenhuma", "nao ha", "nao exist")
+            w in folded for w in ("nenhum", "nenhuma", "nao ha", "nao exist", "nao foram lancadas")
         ):
             if any(w in folded for w in ("nota", "avaliac")):
                 messages.append(value)
@@ -271,6 +283,8 @@ def _grade_value(value: str) -> str | None:
 
 
 def parse_grades(html: str, course: Course, registration: str = "") -> list[Grade]:
+    if has_no_grades_notice(html, course):
+        return []
     soup = BeautifulSoup(html, "html.parser")
     report = soup.select_one("#relatorio")
     headings = report.select("h3") if report else []

@@ -16,6 +16,7 @@ from .errors import MonitorError
 from .parsing import (
     Course,
     Grade,
+    has_no_grades_notice,
     page_structure,
     parse_courses,
     parse_grades,
@@ -206,7 +207,7 @@ class SigaaCrawler:
                 page.get_by_text("Alunos", exact=True).first.click()
             grades_link.first.click()
             self._progress("aguardando relatório de notas")
-            report_page = self._wait_report(page)
+            report_page = self._wait_report(page, current)
             try:
                 grades = parse_grades(report_page.content(), current, self.settings.registration)
             except MonitorError:
@@ -221,7 +222,7 @@ class SigaaCrawler:
                 report_page.close()
         return result
 
-    def _wait_report(self, page: Page) -> Page:
+    def _wait_report(self, page: Page, course: Course) -> Page:
         deadline = time.monotonic() + self.settings.timeout_seconds
         while time.monotonic() < deadline:
             # Algumas instalações abrem o relatório em outra aba; outras usam a mesma.
@@ -230,6 +231,9 @@ class SigaaCrawler:
                     continue
                 self._check_session(candidate)
                 if candidate.locator("table.tabelaRelatorio").count():
+                    return candidate
+                if has_no_grades_notice(candidate.content(), course):
+                    self._progress("turma sem notas lançadas; continuando a coleta")
                     return candidate
             page.wait_for_timeout(100)
         for candidate in page.context.pages:

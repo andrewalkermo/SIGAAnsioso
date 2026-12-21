@@ -51,7 +51,7 @@ def test_public_get_does_not_retry_forever():
 
 
 @pytest.mark.parametrize("popup", [False, True])
-@pytest.mark.parametrize("portal", [False, True, "names-only"])
+@pytest.mark.parametrize("portal", [False, True, "names-only", "empty-first"])
 def test_browser_login_classes_and_individual_grades(popup, portal):
     courses = (FIXTURES / "courses.html").read_text()
     portal_courses = (FIXTURES / "portal_courses.html").read_text()
@@ -98,6 +98,9 @@ def test_browser_login_classes_and_individual_grades(popup, portal):
             body = grades
             if state["active_course"] == "102":
                 body = body.replace("MAT101", "FIS102").replace("CÁLCULO A", "FÍSICA GERAL")
+            elif portal == "empty-first":
+                body = """<p id="linkCodigoTurma">MAT101 - </p><div id="conteudo">
+                <ul class="warning"><li>Ainda não foram lançadas notas.</li></ul></div>"""
         else:
             raise AssertionError(f"Unexpected request: {path}")
         route.fulfill(status=200, content_type="text/html; charset=utf-8", body=body)
@@ -114,7 +117,11 @@ def test_browser_login_classes_and_individual_grades(popup, portal):
             collected = crawler._collect(page)
             assert [c.id for c, _ in collected] == ["101", "102"]
             assert state["visited"] == ["101", "102"]
-            assert [values[0].value for _, values in collected] == ["8.5", "8.5"]
+            if portal == "empty-first":
+                assert collected[0][1] == []
+                assert collected[1][1][0].value == "8.5"
+            else:
+                assert [values[0].value for _, values in collected] == ["8.5", "8.5"]
             assert len(context.pages) == 1
         finally:
             browser.close()
