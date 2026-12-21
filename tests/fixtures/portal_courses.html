@@ -1,0 +1,15 @@
+<!doctype html><html lang="pt-BR"><body>
+<a href="/sigaa/sair.do">Sair</a>
+<div id="info-usuario"><p class="periodo-atual">Período atual: <strong>2026.2</strong></p></div>
+<form name="turmas" id="turmas" action="/sigaa/course" method="post">
+<input name="idTurma" type="hidden" id="selected-course">
+<script>
+function enterCourse(id) {
+  document.getElementById('selected-course').value = id;
+  document.forms.turmas.submit();
+}
+</script>
+<div id="turmas-portal"><table><tbody>
+<tr><td><a href="#" onclick="enterCourse('101'); return false; /* {'id':'101'} */">MAT101 - CÁLCULO A</a></td></tr>
+<tr><td><a href="#" onclick="enterCourse('102'); return false; /* {'id':'102'} */">FIS102 - FÍSICA GERAL</a></td></tr>
+</tbody></table></div></form></body></html>

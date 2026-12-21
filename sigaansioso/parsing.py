@@ -76,6 +76,23 @@ def parse_courses(html: str, semester: str = "") -> list[Course]:
                 course = Course(match[1], code_match[1], code_match[2], period, anchors[id(anchor)])
                 courses[course.key] = course
     if not courses:
+        portal = soup.select_one("#turmas-portal")
+        period_node = soup.select_one("#info-usuario .periodo-atual")
+        period_match = re.search(r"\b(\d{4}\.\d+)\b", text(period_node)) if period_node else None
+        if portal is not None and period_match:
+            for anchor in portal.select("a[onclick], a[href]"):
+                action = str(anchor.get("onclick", "")) + " " + str(anchor.get("href", ""))
+                match = re.search(r"[\"'](?:idTurma|id)[\"']\s*:\s*[\"']?(\d+)", action)
+                if not match:
+                    continue
+                code_match = re.match(r"([A-Za-z]+[\w.-]*\d[\w.-]*)\s*[-–]\s*(.+)", text(anchor))
+                if not code_match:
+                    continue
+                course = Course(
+                    match[1], code_match[1], code_match[2], period_match[1], anchors[id(anchor)]
+                )
+                courses[course.key] = course
+    if not courses:
         raise MonitorError(
             "Nenhuma turma reconhecida; verifique vínculo, sessão e layout do SIGAA."
         )
@@ -86,6 +103,27 @@ def parse_courses(html: str, semester: str = "") -> list[Course]:
     if not result:
         raise MonitorError("Sem turmas no semestre configurado. Confira SIGAA_SEMESTER.")
     return result
+
+
+def page_structure(html: str) -> dict[str, int | bool]:
+    """Somente contagens e marcadores conhecidos; nunca retorna texto ou valores do aluno."""
+    soup = BeautifulSoup(html, "html.parser")
+    body = normalized(soup.get_text(" ", strip=True))
+    return {
+        "tables": len(soup.select("table")),
+        "listagem": len(soup.select("table.listagem")),
+        "portal_courses": bool(soup.select_one("#turmas-portal")),
+        "current_period": bool(soup.select_one("#info-usuario .periodo-atual")),
+        "course_id_links": sum(
+            "idTurma" in str(a.get("onclick", "")) for a in soup.select("a[onclick]")
+        ),
+        "jsf_links": len(soup.select("a[onclick]")),
+        "denied": any(
+            message in body
+            for message in ("acesso negado", "nao possui permissao", "nao tem permissao")
+        ),
+        "login_form": bool(soup.select_one('input[type="password"]')),
+    }
 
 
 def _grid(rows: list[Tag]) -> list[list[Tag | None]]:

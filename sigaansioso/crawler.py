@@ -1,3 +1,4 @@
+import json
 import re
 import time
 from collections.abc import Iterator
@@ -9,13 +10,14 @@ from playwright.sync_api import Page, sync_playwright
 
 from .config import Settings
 from .errors import MonitorError
-from .parsing import Course, Grade, parse_courses, parse_grades
+from .parsing import Course, Grade, page_structure, parse_courses, parse_grades
 
 
 class SigaaCrawler:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.stage = "inicialização do navegador"
+        self.course_list_path = "/portais/discente/turmas.jsf"
 
     def _progress(self, stage: str) -> None:
         self.stage = stage
@@ -131,13 +133,31 @@ class SigaaCrawler:
         self._select_registration(page)
 
     def _collect(self, page: Page) -> list[tuple[Course, list[Grade]]]:
-        courses = parse_courses(page.content(), self.settings.semester)
+        try:
+            courses = parse_courses(page.content(), self.settings.semester)
+        except MonitorError:
+            print(
+                "SIGAA: estrutura da lista: " + json.dumps(page_structure(page.content())),
+                flush=True,
+            )
+            self._progress("consultando as turmas no Portal Discente")
+            self.course_list_path = "/portais/discente/discente.jsf"
+            self._goto(page, self.course_list_path)
+            self._check_session(page)
+            try:
+                courses = parse_courses(page.content(), self.settings.semester)
+            except MonitorError:
+                print(
+                    "SIGAA: estrutura do portal: " + json.dumps(page_structure(page.content())),
+                    flush=True,
+                )
+                raise
         self._progress(f"{len(courses)} turma(s) encontrada(s) no período {courses[0].semester}")
         result = []
         for index, course in enumerate(courses, 1):
             time.sleep(self.settings.request_delay_seconds)
             # Atualiza tokens JSF e índices a cada disciplina; não reutiliza formulários antigos.
-            self._goto(page, "/portais/discente/turmas.jsf")
+            self._goto(page, self.course_list_path)
             self._check_session(page)
             fresh_courses = parse_courses(page.content(), course.semester)
             current = next((c for c in fresh_courses if c.key == course.key), None)

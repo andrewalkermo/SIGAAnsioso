@@ -20,7 +20,8 @@ def test_navigation_failure_reports_stage_without_raw_credentials():
     with patch(
         "sigaansioso.crawler.sync_playwright",
         side_effect=PlaywrightError(
-            "https://example.test/?token=private-token net::ERR_CONNECTION_TIMED_OUT private-password"
+            "https://example.test/?token=private-token "
+            "net::ERR_CONNECTION_TIMED_OUT private-password"
         ),
     ):
         with pytest.raises(MonitorError) as error:
@@ -32,8 +33,10 @@ def test_navigation_failure_reports_stage_without_raw_credentials():
 
 
 @pytest.mark.parametrize("popup", [False, True])
-def test_browser_login_classes_and_individual_grades(popup):
+@pytest.mark.parametrize("portal", [False, True])
+def test_browser_login_classes_and_individual_grades(popup, portal):
     courses = (FIXTURES / "courses.html").read_text()
+    portal_courses = (FIXTURES / "portal_courses.html").read_text()
     grades = (FIXTURES / "grades.html").read_text()
     settings = Settings(
         base_url="https://sigaa.example.test/sigaa",
@@ -58,7 +61,10 @@ def test_browser_login_classes_and_individual_grades(popup):
             body = courses
         elif path == "/sigaa/portais/discente/turmas.jsf":
             assert state["logged_in"]
-            body = courses
+            body = "<h2>Acesso não disponível</h2>" if portal else courses
+        elif path == "/sigaa/portais/discente/discente.jsf":
+            assert state["logged_in"]
+            body = portal_courses
         elif path == "/sigaa/course":
             state["active_course"] = parse_qs(request.post_data)["idTurma"][0]
             target = 'target="_blank"' if popup else ""

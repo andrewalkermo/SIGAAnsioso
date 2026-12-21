@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from sigaansioso.errors import MonitorError
-from sigaansioso.parsing import Course, parse_courses, parse_grades
+from sigaansioso.parsing import Course, page_structure, parse_courses, parse_grades
 
 FIXTURES = Path(__file__).parent / "fixtures"
 COURSE = Course("101", "MAT101", "CÁLCULO A", "2026.2")
@@ -21,6 +21,28 @@ def test_courses_use_latest_academic_period_and_stable_ids():
 def test_courses_can_select_old_period():
     courses = parse_courses((FIXTURES / "courses.html").read_text(), "2026.1")
     assert [c.id for c in courses] == ["10"]
+
+
+def test_current_courses_can_be_read_from_student_portal():
+    courses = parse_courses((FIXTURES / "portal_courses.html").read_text())
+    assert [c.id for c in courses] == ["101", "102"]
+    assert courses[0].semester == "2026.2"
+    assert courses[0].anchor_index == 1
+
+
+def test_portal_does_not_label_current_courses_as_another_semester():
+    with pytest.raises(MonitorError, match="semestre configurado"):
+        parse_courses((FIXTURES / "portal_courses.html").read_text(), "2026.1")
+
+
+def test_structural_diagnostics_do_not_return_student_data():
+    structure = page_structure(
+        '<div id="turmas-portal">private-name private-grade</div>'
+        '<input value="private-password"><a onclick="idTurma:123">A</a>'
+    )
+    assert structure["portal_courses"] is True
+    assert "private-" not in str(structure)
+    assert all(isinstance(value, (int, bool)) for value in structure.values())
 
 
 @pytest.mark.parametrize(
