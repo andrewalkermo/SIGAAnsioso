@@ -1,0 +1,124 @@
+from pathlib import Path
+from urllib.parse import parse_qs
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+from sigaansioso.config import Settings
+from sigaansioso.crawler import SigaaCrawler
+from sigaansioso.errors import MonitorError
+
+FIXTURES = Path(__file__).parent / "fixtures"
+LOGIN = """<form name="loginForm" action="/sigaa/logar.do" method="post">
+<input name="user.login"><input name="user.senha" type="password">
+<input type="submit" value="Entrar"></form>"""
+
+
+@pytest.mark.parametrize("popup", [False, True])
+def test_browser_login_classes_and_individual_grades(popup):
+    courses = (FIXTURES / "courses.html").read_text()
+    grades = (FIXTURES / "grades.html").read_text()
+    settings = Settings(
+        base_url="https://sigaa.example.test/sigaa",
+        username="test-user",
+        password="test-password",
+        request_delay_seconds=0,
+        timeout_seconds=5,
+    )
+    state = {"logged_in": False, "active_course": None, "visited": []}
+
+    def handle(route):
+        request = route.request
+        path = request.url.split(".test")[-1]
+        if path == "/sigaa/verTelaLogin.do":
+            body = LOGIN
+        elif path == "/sigaa/logar.do":
+            assert parse_qs(request.post_data) == {
+                "user.login": ["test-user"],
+                "user.senha": ["test-password"],
+            }
+            state["logged_in"] = True
+            body = courses
+        elif path == "/sigaa/portais/discente/turmas.jsf":
+            assert state["logged_in"]
+            body = courses
+        elif path == "/sigaa/course":
+            state["active_course"] = parse_qs(request.post_data)["idTurma"][0]
+            target = 'target="_blank"' if popup else ""
+            body = f"""<div id="linkCodigoTurma">Turma</div>
+            <button onclick="document.getElementById('students').hidden=false">Alunos</button>
+            <div id="students" hidden><a href="/sigaa/grades" {target}>
+            <div class="itemMenu">Ver Notas</div></a></div>"""
+        elif path == "/sigaa/grades":
+            state["visited"].append(state["active_course"])
+            body = grades
+            if state["active_course"] == "102":
+                body = body.replace("MAT101", "FIS102").replace("CÁLCULO A", "FÍSICA GERAL")
+        else:
+            raise AssertionError(f"Unexpected request: {path}")
+        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=body)
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            context = browser.new_context()
+            context.route("**/*", handle)
+            page = context.new_page()
+            page.set_default_timeout(5000)
+            crawler = SigaaCrawler(settings)
+            crawler._login(page)
+            collected = crawler._collect(page)
+            assert [c.id for c, _ in collected] == ["101", "102"]
+            assert state["visited"] == ["101", "102"]
+            assert [values[0].value for _, values in collected] == ["8.5", "8.5"]
+            assert len(context.pages) == 1
+        finally:
+            browser.close()
+
+
+def test_rejected_login_fails_without_exposing_credentials():
+    settings = Settings(
+        base_url="https://sigaa.example.test/sigaa",
+        username="private-user",
+        password="private-password",
+    )
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            context = browser.new_context()
+            context.route(
+                "**/*",
+                lambda route: route.fulfill(status=200, content_type="text/html", body=LOGIN),
+            )
+            with pytest.raises(MonitorError, match="Login recusado") as error:
+                SigaaCrawler(settings)._login(context.new_page())
+            assert "private-password" not in str(error.value)
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize(
+    "result,expected",
+    [
+        ("<h2>Relatório de Notas do Aluno</h2><table><tr><td>Teste</td></tr></table>", "acessível"),
+        ("<h2>Acesso Negado</h2>", "recusada"),
+    ],
+)
+def test_general_report_diagnosis(result, expected):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            context = browser.new_context()
+            context.route(
+                "**/*",
+                lambda route: route.fulfill(
+                    status=200, content_type="text/html; charset=utf-8", body=result
+                ),
+            )
+            page = context.new_page()
+            page.set_content("""<button onmouseover="document.querySelector('a').hidden=false">
+                Ensino</button><a hidden href="https://sigaa.example.test/grades">
+                Consultar Minhas Notas</a>""")
+            assert expected in SigaaCrawler(Settings(timeout_seconds=5))._check_general_access(page)
+        finally:
+            browser.close()

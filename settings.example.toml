@@ -1,0 +1,21 @@
+# Copie para settings.toml (ignorado pelo Git). Variáveis de ambiente têm prioridade.
+[sigaa]
+base_url = "https://sigaa.ufba.br/sigaa"
+username = ""
+password = ""
+# Vazio: período mais recente encontrado nas turmas, sem inferir pelo calendário.
+semester = ""
+# Preencha se houver mais de um vínculo discente.
+registration = ""
+timeout_seconds = 45
+request_delay_seconds = 2
+headless = true
+
+[telegram]
+bot_token = ""
+chat_id = ""
+
+[monitor]
+state_file = "data/state.json"
+# Na primeira execução, só cria a referência. true também avisa sobre notas existentes.
+notify_existing = false

@@ -1,0 +1,199 @@
+import re
+import unicodedata
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+
+from bs4 import BeautifulSoup, Tag
+
+from .errors import MonitorError
+
+
+def text(node: Tag) -> str:
+    return " ".join(node.stripped_strings)
+
+
+def normalized(value: str) -> str:
+    return " ".join(
+        "".join(c for c in unicodedata.normalize("NFKD", value) if not unicodedata.combining(c))
+        .lower()
+        .split()
+    )
+
+
+@dataclass(frozen=True)
+class Course:
+    id: str
+    code: str
+    name: str
+    semester: str
+    anchor_index: int = 0
+
+    @property
+    def key(self) -> str:
+        return f"{self.semester}:{self.id}"
+
+
+@dataclass(frozen=True)
+class Grade:
+    id: str
+    label: str
+    value: str | None
+
+
+def parse_courses(html: str, semester: str = "") -> list[Course]:
+    soup = BeautifulSoup(html, "html.parser")
+    anchors = {id(a): i for i, a in enumerate(soup.select("a[onclick], a[href]"))}
+    courses: dict[str, Course] = {}
+    for table in soup.select("table.listagem"):
+        period = ""
+        headers = [normalized(text(c)) for c in table.select("thead tr th, thead tr td")]
+        title_index = next(
+            (
+                i
+                for i, h in enumerate(headers)
+                if h in {"disciplina", "componente curricular", "componente"}
+            ),
+            0,
+        )
+        for row in table.select("tbody > tr"):
+            period_cell = row.select_one(".periodo")
+            if period_cell is not None:
+                match = re.search(r"\b(\d{4}[.]\d+)\b", text(period_cell))
+                period = match[1] if match else ""
+                continue
+            for anchor in row.select("a[onclick], a[href]"):
+                action = str(anchor.get("onclick", "")) + " " + str(anchor.get("href", ""))
+                match = re.search(r"[\"']?idTurma[\"']?\s*[:=]\s*[\"']?(\d+)", action)
+                if not match:
+                    continue
+                cells = row.find_all(["td", "th"], recursive=False)
+                if not period or len(cells) <= title_index:
+                    raise MonitorError("Lista de turmas sem período ou disciplina reconhecível.")
+                full_name = text(cells[title_index])
+                code_match = re.match(r"([A-Za-z]+[\w.-]*\d[\w.-]*)\s*[-–]\s*(.+)", full_name)
+                if not code_match:
+                    raise MonitorError("Código da disciplina não reconhecido na lista de turmas.")
+                course = Course(match[1], code_match[1], code_match[2], period, anchors[id(anchor)])
+                courses[course.key] = course
+    if not courses:
+        raise MonitorError(
+            "Nenhuma turma reconhecida; verifique vínculo, sessão e layout do SIGAA."
+        )
+    selected = semester or max(
+        (c.semester for c in courses.values()), key=lambda p: tuple(map(int, p.split(".")))
+    )
+    result = [c for c in courses.values() if c.semester == selected]
+    if not result:
+        raise MonitorError("Sem turmas no semestre configurado. Confira SIGAA_SEMESTER.")
+    return result
+
+
+def _grid(rows: list[Tag]) -> list[list[Tag | None]]:
+    """Expande rowspan/colspan para alinhar cabeçalhos de unidades e avaliações."""
+    occupied: dict[tuple[int, int], Tag] = {}
+    for r, row in enumerate(rows):
+        col = 0
+        for cell in row.find_all(["th", "td"], recursive=False):
+            while (r, col) in occupied:
+                col += 1
+            try:
+                rowspan = int(str(cell.get("rowspan", 1)))
+                colspan = int(str(cell.get("colspan", 1)))
+            except ValueError:
+                raise MonitorError("Cabeçalho de notas inválido.") from None
+            if not 1 <= rowspan <= 50 or not 1 <= colspan <= 100:
+                raise MonitorError("Dimensões inesperadas na tabela de notas.")
+            for y in range(r, r + rowspan):
+                for x in range(col, col + colspan):
+                    occupied[y, x] = cell
+            col += colspan
+    width = max((c for _, c in occupied), default=-1) + 1
+    return [[occupied.get((r, c)) for c in range(width)] for r in range(len(rows))]
+
+
+def _grade_value(value: str) -> str | None:
+    if normalized(value) in {
+        "",
+        "-",
+        "--",
+        "---",
+        "–",
+        "—",
+        "nao informada",
+        "nao informado",
+        "nao lancada",
+        "nao lancado",
+    }:
+        return None
+    try:
+        number = Decimal(value.replace(",", "."))
+    except InvalidOperation:
+        raise MonitorError("Valor de nota desconhecido; estado anterior preservado.") from None
+    if not number.is_finite() or number < 0 or number > 100:
+        raise MonitorError("Nota fora do formato esperado; estado anterior preservado.")
+    return format(number.normalize(), "f")
+
+
+def parse_grades(html: str, course: Course, registration: str = "") -> list[Grade]:
+    soup = BeautifulSoup(html, "html.parser")
+    report = soup.select_one("#relatorio")
+    headings = report.select("h3") if report else []
+    if not any(
+        re.search(rf"(?<!\w){re.escape(course.code)}(?!\w)", text(h), re.I) for h in headings
+    ):
+        raise MonitorError("Relatório de notas não corresponde à disciplina solicitada.")
+    tables = soup.select("table.tabelaRelatorio")
+    if len(tables) != 1:
+        raise MonitorError("Tabela de notas não encontrada ou ambígua.")
+    table = tables[0]
+    header = _grid(table.select("thead > tr"))
+    rows = [row for row in table.select("tbody > tr") if row.find("td", recursive=False)]
+    if registration:
+        rows = [row for row in rows if any(text(c) == registration for c in row.find_all("td"))]
+    if not header or len(rows) != 1:
+        raise MonitorError("Relatório sem uma linha única para o discente; verifique a matrícula.")
+    cells = _grid(rows)[0]
+    if len(cells) != len(header[0]):
+        raise MonitorError("Colunas de notas desalinhadas; estado anterior preservado.")
+    ignored = {
+        "",
+        "matricula",
+        "nome",
+        "sit.",
+        "sit",
+        "situacao",
+        "faltas",
+        "resultado",
+        "total de faltas",
+        "frequencia",
+        "% frequencia",
+    }
+    grades = []
+    for col, value_cell in enumerate(cells):
+        labels: list[str] = []
+        leaf = None
+        for level in header:
+            cell = level[col]
+            if cell is not None:
+                leaf = cell
+                label = text(cell)
+                if label and (not labels or labels[-1] != label):
+                    labels.append(label)
+        if not labels or normalized(labels[0]) in ignored:
+            continue
+        if value_cell is None or leaf is None:
+            raise MonitorError("Célula de nota ausente.")
+        assessment_id = str(leaf.get("id", ""))
+        match = re.fullmatch(r"(?:nota|aval)_(\d+)", assessment_id)
+        label = " / ".join(labels)
+        if match:
+            name = soup.find("input", id=f"denAval_{match[1]}")
+            if name and name.get("value"):
+                label = f"{labels[0]} / {name['value']}"
+            key = f"assessment:{match[1]}"
+        else:
+            key = f"column:{normalized(' / '.join(labels))}"
+        grades.append(Grade(key, label, _grade_value(text(value_cell))))
+    if not grades or len({g.id for g in grades}) != len(grades):
+        raise MonitorError("Avaliações ausentes ou duplicadas; revise o layout da tabela.")
+    return grades

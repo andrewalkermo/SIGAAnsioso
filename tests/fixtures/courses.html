@@ -1,0 +1,22 @@
+<!doctype html><html lang="pt-BR"><body>
+<a href="/sigaa/sair.do">Sair</a>
+<form name="turmas" id="turmas" action="/sigaa/course" method="post">
+<input name="idTurma" type="hidden" id="selected-course">
+<script>
+function enterCourse(id) {
+  document.getElementById('selected-course').value = id;
+  document.forms.turmas.submit();
+}
+</script>
+<table class="listagem">
+<thead><tr><td>Disciplina</td><td>Turma</td><td>Horário</td><td>Alunos</td><td></td></tr></thead>
+<tbody>
+<tr><td class="periodo" colspan="5">2026.1</td></tr>
+<tr><td>MAT100 - MATEMÁTICA ANTIGA</td><td>01</td><td>2T12</td><td>30</td>
+<td><a href="#" onclick="enterCourse('10'); return false; /* {'idTurma':'10'} */">Entrar</a></td></tr>
+<tr><td class="periodo" colspan="5">2026.2</td></tr>
+<tr><td>MAT101 - CÁLCULO A</td><td>01</td><td>2T12</td><td>30</td>
+<td><a href="#" onclick="enterCourse('101'); return false; /* {'idTurma':'101'} */">Entrar</a></td></tr>
+<tr><td>FIS102 - FÍSICA GERAL</td><td>02</td><td>4T12</td><td>30</td>
+<td><a href="#" onclick="enterCourse('102'); return false; /* {'idTurma':'102'} */">Entrar</a></td></tr>
+</tbody></table></form></body></html>

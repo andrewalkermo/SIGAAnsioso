@@ -1,0 +1,103 @@
+import argparse
+import sys
+import time
+from pathlib import Path
+
+from .config import Settings, load_settings
+from .crawler import SigaaCrawler
+from .errors import MonitorError
+from .state import (
+    account_scope,
+    deliver_pending,
+    load_state,
+    prepare_state,
+    save_state,
+    state_lock,
+)
+from .telegram import TelegramNotifier
+
+
+def run_once(settings: Settings, *, dry_run: bool = False) -> None:
+    with state_lock(settings.state_file):
+        scope = account_scope(settings)
+        previous = load_state(settings.state_file, scope)
+        notifier = TelegramNotifier(settings.bot_token, settings.chat_id)
+        sent = 0
+        # Entrega uma fila já persistida mesmo que o SIGAA esteja indisponível nesta execução.
+        if previous is not None and not dry_run:
+            sent = deliver_pending(previous, settings.state_file, notifier.send)
+        collected = SigaaCrawler(settings).collect()
+        state, changes = prepare_state(
+            previous,
+            collected,
+            scope,
+            notify_existing=settings.notify_existing,
+        )
+        if dry_run:
+            print(
+                f"Simulação: {len(collected)} turma(s), {changes} mudança(s) notificável(is). "
+                f"{len(state['pending'])} mensagem(ns) na fila projetada. Estado preservado."
+            )
+            return
+        save_state(settings.state_file, state)
+        sent += deliver_pending(state, settings.state_file, notifier.send)
+        if previous is None:
+            print(f"Referência inicial salva: {len(collected)} turma(s).")
+        print(f"Verificação concluída: {len(collected)} turma(s), {sent} notificação(ões).")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Acompanha suas notas no SIGAA via Telegram.")
+    parser.add_argument("--config", type=Path, default=Path("settings.toml"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Consulta sem enviar ou salvar notas.")
+    mode.add_argument("--test-telegram", action="store_true", help="Envia uma mensagem de teste.")
+    mode.add_argument(
+        "--diagnose",
+        action="store_true",
+        help="Verifica acesso ao relatório geral sem enviar notas.",
+    )
+    mode.add_argument("--watch", type=int, metavar="SEGUNDOS", help="Repete a consulta localmente.")
+    args = parser.parse_args(argv)
+    if args.watch is not None and args.watch < 60:
+        parser.error("--watch deve ser de pelo menos 60 segundos")
+    try:
+        settings = load_settings(args.config)
+        settings.validate(
+            sigaa=not args.test_telegram,
+            telegram=not (args.dry_run or args.diagnose),
+        )
+        if args.diagnose:
+            print(SigaaCrawler(settings).diagnose())
+            print("O monitor consulta as avaliações em cada turma: Alunos → Ver Notas.")
+            return 0
+        if args.test_telegram:
+            TelegramNotifier(settings.bot_token, settings.chat_id).send(
+                "SIGAAnsioso: Telegram configurado. As próximas mudanças de notas chegarão aqui."
+            )
+            print("Mensagem de teste confirmada pelo Telegram.")
+            return 0
+        while True:
+            try:
+                run_once(settings, dry_run=args.dry_run)
+            except (MonitorError, OSError) as error:
+                if args.watch is None:
+                    raise
+                message = (
+                    str(error) if isinstance(error, MonitorError) else "Falha de arquivo local."
+                )
+                print(f"Erro: {message}", file=sys.stderr, flush=True)
+            if args.watch is None:
+                return 0
+            time.sleep(args.watch)
+    except MonitorError as error:
+        print(f"Erro: {error}", file=sys.stderr)
+        return 1
+    except OSError:
+        print(
+            "Erro ao acessar arquivos locais; verifique permissões e espaço em disco.",
+            file=sys.stderr,
+        )
+        return 1
+    except KeyboardInterrupt:
+        return 130

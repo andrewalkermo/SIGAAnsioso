@@ -1,0 +1,117 @@
+name: Monitorar notas
+
+on:
+  schedule:
+    # A cada 30 minutos, em UTC. Evita o início da hora, que costuma ter maior carga.
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      reset_state:
+        description: 'Ignorar o estado anterior e criar uma nova referência (não recupera avisos perdidos)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: sigaansioso-monitor
+  cancel-in-progress: false
+
+jobs:
+  configuration:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      ready: ${{ steps.credentials.outputs.ready }}
+    steps:
+      - name: Verificar privacidade do estado
+        env:
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ "$REPOSITORY_PRIVATE" != "true" ]; then
+            echo 'Use um repositório privado: o estado persistido contém suas notas.'
+            exit 1
+          fi
+      - name: Aguardar configuração dos Secrets
+        id: credentials
+        env:
+          SIGAA_USERNAME: ${{ secrets.SIGAA_USERNAME }}
+          SIGAA_PASSWORD: ${{ secrets.SIGAA_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          ready=true
+          for secret in SIGAA_USERNAME SIGAA_PASSWORD TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID; do
+            if [ -z "${!secret}" ]; then
+              echo "::notice::Configure o secret $secret para ativar o monitor."
+              ready=false
+            fi
+          done
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [ "$ready" = "false" ]; then
+            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Aguardando configuração
+
+          Cadastre os Secrets em [Settings → Secrets and variables → Actions]($REPOSITORY_URL/settings/secrets/actions):
+
+          - SIGAA_USERNAME: seu login do SIGAA (e-mail, se for o login usado no portal)
+          - SIGAA_PASSWORD: sua senha do SIGAA
+          - TELEGRAM_BOT_TOKEN: token do bot do Telegram
+          - TELEGRAM_CHAT_ID: seu chat ID no Telegram
+
+          Depois, execute **Run workflow** ou aguarde o próximo agendamento. Nenhum login foi tentado.
+          EOF
+          fi
+
+  monitor:
+    needs: configuration
+    if: needs.configuration.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Instalar dependências
+        run: |
+          python -m pip install -r requirements.lock
+          python -m pip install --no-deps .
+          python -m playwright install --with-deps chromium
+      - name: Restaurar estado anterior
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RESET_STATE: ${{ inputs.reset_state || false }}
+        run: |
+          if [ "$RESET_STATE" = "true" ]; then
+            python scripts/github_state.py --reset
+          else
+            python scripts/github_state.py
+          fi
+      - name: Consultar turmas e enviar notificações
+        env:
+          SIGAA_BASE_URL: ${{ vars.SIGAA_BASE_URL || 'https://sigaa.ufba.br/sigaa' }}
+          SIGAA_USERNAME: ${{ secrets.SIGAA_USERNAME }}
+          SIGAA_PASSWORD: ${{ secrets.SIGAA_PASSWORD }}
+          SIGAA_REGISTRATION: ${{ secrets.SIGAA_REGISTRATION }}
+          SIGAA_SEMESTER: ${{ vars.SIGAA_SEMESTER }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MONITOR_NOTIFY_EXISTING: ${{ vars.MONITOR_NOTIFY_EXISTING || 'false' }}
+        run: python -m sigaansioso
+      - name: Persistir estado e mensagens pendentes
+        # Também preserva a fila quando o envio ao Telegram falha.
+        if: always() && hashFiles('data/state.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigaansioso-state
+          path: data/state.json
+          retention-days: 90
+          if-no-files-found: error

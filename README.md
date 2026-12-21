@@ -1,0 +1,181 @@
+# SIGAAnsioso
+
+Monitor das suas notas no SIGAA, inspirado no [AnSIAC](https://github.com/andrewalkermo/AnSIAC).
+Feito em Python 3.11+ com Playwright/Chromium, Beautiful Soup e Telegram. Roda localmente
+ou nos runners do GitHub Actions, sem precisar manter o computador ligado.
+
+O monitor entra com sua conta, lista as turmas do período e consulta **Alunos → Ver Notas**
+em cada disciplina. Avisa quando uma nota numérica é publicada ou alterada, incluindo
+avaliações parciais, unidades, recuperação e médias presentes na tabela. `0,0` é uma nota;
+campos vazios e `--` ainda não são. Faltas e situação não geram notificações.
+
+## Por que consultar cada matéria?
+
+O SIGAA possui um relatório em **Ensino → Consultar Minhas Notas**, mas a disponibilidade
+depende do perfil e da configuração da instituição. O relatório geral também pode não
+mostrar os detalhes de todas as avaliações parciais. A documentação da
+[UERN](https://dead.uern.br/tutorial-de-visualizacao-de-notas-no-sigaa/)
+distingue a consulta geral da consulta em turmas abertas; o
+[manual discente do IFAL](https://manual-do-discente-sigaa-ifal.readthedocs.io/pt-br/latest/m_turma.html)
+documenta a opção **Ver Notas** dentro da turma virtual.
+
+O endereço padrão é o [SIGAA da UFBA](https://sigaa.ufba.br/sigaa/verTelaLogin.do), confirmado
+pelo endereço informado. A página pública de login foi inspecionada e usa os campos
+`user.login` e `user.senha`. **O acesso autenticado da sua conta ainda precisa ser validado**;
+não foi presumido que a UFBA proíbe a consulta geral. Depois de configurar sua conta, execute:
+
+```bash
+python -m sigaansioso --diagnose
+```
+
+Esse comando tenta abrir o relatório geral e informa se ele foi reconhecido, recusado,
+se o menu não foi encontrado ou se o resultado foi inconclusivo. Não envia Telegram nem
+salva notas. Para testar a coleta por matéria, use `--dry-run`.
+
+## Rodar localmente
+
+No Linux ou macOS, com Python 3.11 ou superior:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.lock
+python -m pip install --no-deps .
+python -m playwright install chromium
+cp settings.example.toml settings.toml
+chmod 600 settings.toml
+```
+
+Em Linux, se faltarem bibliotecas de sistema, execute
+`python -m playwright install --with-deps chromium`. Em distribuições mínimas,
+o Node usado pelo Playwright também pode precisar de `libatomic1`.
+
+Preencha `settings.toml` com seu login e senha do SIGAA, token do bot e chat do Telegram.
+O arquivo é ignorado pelo Git. Variáveis de ambiente têm prioridade sobre o TOML.
+
+```bash
+python -m sigaansioso --test-telegram  # Testa somente o Telegram
+python -m sigaansioso --diagnose       # Verifica o relatório geral do seu perfil
+python -m sigaansioso --dry-run        # Consulta por matéria, sem enviar nem salvar notas
+python -m sigaansioso                  # Uma verificação
+python -m sigaansioso --watch 1800     # Repete a cada 30 min, após terminar a consulta anterior
+```
+
+Também existe o comando `sigaansioso`, equivalente a `python -m sigaansioso`.
+Use `--config /caminho/settings.toml` para outro arquivo de configuração.
+O caminho de `state_file` é relativo ao diretório de execução; use um caminho absoluto
+se iniciar o programa de lugares diferentes.
+
+Na primeira execução normal, cria uma referência silenciosa. Depois, manda apenas notas
+novas ou alteradas. Para receber também as notas que já existem no primeiro uso, configure
+`notify_existing = true` em `[monitor]`, ou `MONITOR_NOTIFY_EXISTING=true` no ambiente.
+O estado de `--dry-run` é apenas simulado: ele não substitui a primeira execução normal.
+
+O semestre vazio escolhe o maior período **encontrado no SIGAA**, sem adivinhar o calendário
+acadêmico. Para fixá-lo, informe `semester = "2026.2"`. Isso também permite consultar turmas
+anteriores que ainda estejam acessíveis. Se houver múltiplos vínculos, preencha
+`registration` com a matrícula exata; o programa não escolhe um vínculo por posição.
+
+## Telegram
+
+1. Crie um bot no [@BotFather](https://t.me/BotFather) e copie seu token.
+2. Abra uma conversa com seu novo bot e envie `/start`.
+3. Obtenha seu chat ID, por exemplo com [@userinfobot](https://t.me/userinfobot).
+4. Preencha `telegram.bot_token` e `telegram.chat_id`, e rode `--test-telegram`.
+
+Exemplo de mensagem:
+
+```text
+Nota alterada no SIGAA
+MAT101 — CÁLCULO A
+Período: 2026.2
+Unidade 1 / Primeira prova: 8 → 9.5
+```
+
+## GitHub Actions
+
+1. Publique estes arquivos em um **repositório privado**. O workflow verifica isso porque
+   os artefatos de estado contêm notas e ficam acessíveis a quem pode ler o repositório.
+2. Em **Settings → Secrets and variables → Actions**, cadastre os secrets:
+
+   | Secret | Conteúdo |
+   | --- | --- |
+   | `SIGAA_USERNAME` | Seu login do SIGAA |
+   | `SIGAA_PASSWORD` | Sua senha do SIGAA |
+   | `TELEGRAM_BOT_TOKEN` | Token do bot |
+   | `TELEGRAM_CHAT_ID` | Seu chat ID |
+   | `SIGAA_REGISTRATION` | Matrícula, se houver seleção de vínculo |
+
+3. Opcionalmente, crie as **Variables** `SIGAA_BASE_URL`, `SIGAA_SEMESTER` e
+   `MONITOR_NOTIFY_EXISTING`. A URL padrão é `https://sigaa.ufba.br/sigaa`.
+4. Habilite o Actions e execute **Actions → Monitorar notas → Run workflow** na branch padrão.
+   Deixe `reset_state` desmarcado no uso normal.
+
+Enquanto algum dos quatro Secrets obrigatórios não estiver preenchido, o workflow informa
+o que falta no resumo da execução e não tenta fazer login nem consultar notas. Depois de
+preenchê-los, execute **Run workflow** ou aguarde o próximo agendamento. `SIGAA_USERNAME`
+é o login que você usa no portal; use seu e-mail se esse for o seu login do SIGAA.
+
+O arquivo [monitor.yml](.github/workflows/monitor.yml) agenda consultas a cada **30 minutos**
+(minutos 17 e 47). Altere o cron se desejar outra frequência. O GitHub executa agendamentos
+na branch padrão e pode atrasar ou descartar execuções em períodos de carga; não há garantia
+de entrega no minuto exato. Consulte também a franquia de minutos e armazenamento do seu plano.
+[Regras de agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+
+O monitor não executa com secrets em pull requests. O workflow separado de CI testa o código
+com dados fictícios. As permissões do token são apenas leitura de conteúdo e de Actions;
+nenhum commit de notas, token pessoal ou branch de estado é necessário.
+
+### Estado entre os runners
+
+Cada execução restaura o artefato mais recente `sigaansioso-state`, originado deste workflow
+na branch padrão, e salva `data/state.json` ao terminar. A fila pendente também é salva quando
+o Telegram falha. O upload solicita retenção de 90 dias, sujeita à política do repositório.
+
+Se a restauração falhar, a coleta não começa. Se o último estado estiver expirado ou houver
+execuções anteriores bem-sucedidas sem artefato disponível, o programa pede recuperação em vez
+de assumir silenciosamente um primeiro uso. Para reiniciar de propósito, execute manualmente
+com **reset_state=true**: isso cria outra referência e não recupera avisos de notas publicados
+durante a perda do estado. Baixe o artefato mais recente para manter um backup ou mover o
+monitor para outra máquina. Use só um monitor ativo por conta/estado para evitar avisos duplicados.
+
+## Comportamento e limites
+
+- Compara disciplinas pelo ID da turma e período, e avaliações pelo ID disponibilizado pelo
+  SIGAA. Médias sem ID usam o nome do cabeçalho. Reordenar linhas não associa notas à matéria errada.
+- Faz uma coleta completa antes de alterar a referência. Sessão expirada, disciplina errada,
+  tabela desconhecida ou coleta vazia interrompem a execução e preservam a referência.
+- Persiste mensagens antes de enviar e confirma cada entrega individualmente. Após falhas,
+  tenta a fila pendente novamente, inclusive se o SIGAA estiver fora do ar.
+- O Telegram não oferece uma chave de idempotência para `sendMessage`: se aceitar a mensagem
+  e a conexão cair antes da resposta, ou o processo parar antes de salvar a confirmação,
+  a próxima execução pode repetir esse aviso. Cancelar um runner antes do upload, ou uma falha
+  ao persistir o artefato, tem limite semelhante.
+- O estado usa escrita atômica e permissão `0600`, com trava para execuções locais simultâneas.
+  Trocar conta, instância ou matrícula exige outro arquivo de estado.
+- Não salva cookies, capturas ou HTML da sessão. Logs normais mostram contagens, sem notas,
+  senhas ou tokens. O estado guarda disciplinas, notas e mensagens pendentes.
+- Suporte inicial ao login direto do SIGAA e tabelas numéricas. SSO, CAPTCHA, autenticação em
+  duas etapas, primeiro acesso, confirmações obrigatórias, notas por conceito ou layouts
+  diferentes precisam de adaptação. O programa não tenta resolver essas etapas automaticamente.
+
+Para acompanhar a navegação localmente, defina `headless = false` no TOML ou
+`SIGAA_HEADLESS=false` no ambiente.
+
+## Desenvolvimento
+
+```bash
+python -m pip install '.[dev]'
+python -m playwright install chromium
+ruff check .
+ruff format --check .
+pytest -q
+```
+
+Os testes incluem tabelas fictícias com cabeçalhos agrupados, navegação real no Chromium com
+requisições interceptadas, login recusado, relatório geral, publicação/correção de notas,
+deduplicação, falhas do Telegram e recuperação de estado no GitHub. Não acessam contas reais.
+
+O [sigaa-api](https://github.com/GeovaneSchmitz/sigaa-api) também foi consultado para entender
+as estruturas usuais de turmas e avaliações de outras instalações do SIGAA. Os fixtures são
+sintéticos; a validação autenticada na UFBA ainda é necessária antes de depender do monitor.

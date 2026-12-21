@@ -1,0 +1,160 @@
+import re
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from urllib.parse import urlsplit
+
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Page, sync_playwright
+
+from .config import Settings
+from .errors import MonitorError
+from .parsing import Course, Grade, parse_courses, parse_grades
+
+
+class SigaaCrawler:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    def collect(self) -> list[tuple[Course, list[Grade]]]:
+        with self._session() as page:
+            self._login(page)
+            return self._collect(page)
+
+    def diagnose(self) -> str:
+        with self._session() as page:
+            self._login(page)
+            self._goto(page, "/portais/discente/discente.jsf")
+            self._check_session(page)
+            return self._check_general_access(page)
+
+    def _check_general_access(self, page: Page) -> str:
+        link = page.get_by_text(re.compile(r"^\s*Consultar Minhas Notas\s*$", re.I))
+        if not link.count():
+            return "Menu 'Consultar Minhas Notas' não encontrado neste perfil."
+        if not link.first.is_visible():
+            page.get_by_text("Ensino", exact=True).first.hover()
+        link.first.click()
+        deadline = time.monotonic() + self.settings.timeout_seconds
+        while time.monotonic() < deadline:
+            for candidate in reversed(page.context.pages):
+                self._check_session(candidate)
+                denied = candidate.get_by_text(
+                    re.compile(
+                        r"acesso negado|n[aã]o possui permiss[aã]o|n[aã]o tem permiss[aã]o",
+                        re.I,
+                    )
+                )
+                if denied.count():
+                    return "Consulta geral recusada pelo SIGAA para este perfil."
+                report = candidate.get_by_text(re.compile(r"relat[oó]rio de notas", re.I))
+                if report.count() and candidate.locator("table").count():
+                    return (
+                        "Relatório geral de notas acessível neste perfil. "
+                        "Isso não garante que contenha todas as avaliações parciais das turmas."
+                    )
+            page.wait_for_timeout(100)
+        return "Consulta geral inconclusiva: menu encontrado, mas relatório não reconhecido."
+
+    @contextmanager
+    def _session(self) -> Iterator[Page]:
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=self.settings.headless)
+                try:
+                    context = browser.new_context(locale="pt-BR")
+                    page = context.new_page()
+                    page.set_default_timeout(self.settings.timeout_seconds * 1000)
+                    yield page
+                finally:
+                    browser.close()
+        except PlaywrightError:
+            # Erros do navegador podem conter URLs de sessão e valores de formulários.
+            raise MonitorError(
+                "Falha na navegação do SIGAA. Confira rede, credenciais e instalação do Chromium. "
+                "Use SIGAA_HEADLESS=false localmente para observar a navegação."
+            ) from None
+
+    def _goto(self, page: Page, path: str) -> None:
+        response = page.goto(self.settings.base_url + path, wait_until="domcontentloaded")
+        if response is None or response.status >= 400:
+            raise MonitorError("SIGAA indisponível ou sem permissão para consultar a página.")
+        if urlsplit(page.url).netloc != urlsplit(self.settings.base_url).netloc:
+            raise MonitorError("SIGAA redirecionou para outro portal; login externo não suportado.")
+
+    @staticmethod
+    def _check_session(page: Page) -> None:
+        if page.locator('input[type="password"]').count():
+            raise MonitorError(
+                "Login recusado ou sessão expirada. Confira as credenciais do SIGAA."
+            )
+
+    def _select_registration(self, page: Page) -> None:
+        """Nunca escolhe automaticamente um vínculo acadêmico ambíguo."""
+        if not page.get_by_text(re.compile("Vínculos Encontrados", re.I)).count():
+            return
+        if not self.settings.registration:
+            raise MonitorError(
+                "Há múltiplos vínculos. Configure SIGAA_REGISTRATION com a matrícula."
+            )
+        rows = page.locator("tr").filter(
+            has=page.get_by_text(self.settings.registration, exact=True)
+        )
+        if rows.count() != 1:
+            raise MonitorError("Matrícula não identificada na seleção de vínculos.")
+        links = rows.locator("a[onclick], a[href]")
+        if links.count() != 1:
+            raise MonitorError("Seleção de vínculo não reconhecida. Revise o layout de vínculos.")
+        links.click()
+        page.wait_for_load_state("domcontentloaded")
+
+    def _login(self, page: Page) -> None:
+        self._goto(page, "/verTelaLogin.do")
+        page.locator('input[name="user.login"]').fill(self.settings.username)
+        page.locator('input[name="user.senha"]').fill(self.settings.password)
+        page.locator('form[name="loginForm"] input[type="submit"]').click()
+        page.wait_for_load_state("domcontentloaded")
+        self._check_session(page)
+        self._select_registration(page)
+        self._goto(page, "/portais/discente/turmas.jsf")
+        self._check_session(page)
+        self._select_registration(page)
+
+    def _collect(self, page: Page) -> list[tuple[Course, list[Grade]]]:
+        courses = parse_courses(page.content(), self.settings.semester)
+        result = []
+        for course in courses:
+            time.sleep(self.settings.request_delay_seconds)
+            # Atualiza tokens JSF e índices a cada disciplina; não reutiliza formulários antigos.
+            self._goto(page, "/portais/discente/turmas.jsf")
+            self._check_session(page)
+            fresh_courses = parse_courses(page.content(), course.semester)
+            current = next((c for c in fresh_courses if c.key == course.key), None)
+            if current is None:
+                raise MonitorError("Uma turma desapareceu durante a coleta; tente novamente.")
+            page.locator("a[onclick], a[href]").nth(current.anchor_index).click()
+            page.wait_for_load_state("domcontentloaded")
+            self._check_session(page)
+            grades_link = page.get_by_text(re.compile(r"^\s*Ver Notas\s*$", re.I))
+            if grades_link.count() and not grades_link.first.is_visible():
+                page.get_by_text("Alunos", exact=True).first.click()
+            grades_link.first.click()
+            report_page = self._wait_report(page)
+            grades = parse_grades(report_page.content(), current, self.settings.registration)
+            result.append((current, grades))
+            if report_page != page:
+                report_page.close()
+        return result
+
+    def _wait_report(self, page: Page) -> Page:
+        deadline = time.monotonic() + self.settings.timeout_seconds
+        while time.monotonic() < deadline:
+            # Algumas instalações abrem o relatório em outra aba; outras usam a mesma.
+            for candidate in reversed(page.context.pages):
+                if candidate.is_closed():
+                    continue
+                self._check_session(candidate)
+                if candidate.locator("#relatorio table.tabelaRelatorio").count():
+                    return candidate
+            page.wait_for_timeout(100)
+        raise MonitorError("O SIGAA não apresentou o relatório de notas no tempo esperado.")

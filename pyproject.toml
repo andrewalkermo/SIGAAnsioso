@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sigaansioso"
+version = "0.1.0"
+description = "Monitor de notas do SIGAA com notificações pelo Telegram"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "beautifulsoup4==4.15.0",
+  "playwright==1.66.1",
+  "requests==2.34.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "ruff==0.17.8"]
+
+[project.scripts]
+sigaansioso = "sigaansioso.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sigaansioso*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
