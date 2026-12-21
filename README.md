@@ -169,7 +169,7 @@ python -m pip install '.[dev]'
 python -m playwright install chromium
 ruff check .
 ruff format --check .
-pytest -q
+python -m pytest -q
 ```
 
 Os testes incluem tabelas fictícias com cabeçalhos agrupados, navegação real no Chromium com

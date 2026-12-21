@@ -26,4 +26,4 @@ jobs:
           python -m playwright install --with-deps chromium
       - run: ruff check .
       - run: ruff format --check .
-      - run: pytest -q
+      - run: python -m pytest -q
