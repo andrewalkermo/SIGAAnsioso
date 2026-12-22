@@ -16,7 +16,7 @@ class Settings:
     semester: str = ""
     registration: str = field(default="", repr=False)
     timeout_seconds: float = 45
-    request_delay_seconds: float = 2
+    request_delay_seconds: float = 0.5
     headless: bool = True
     transport: str = "http"
     bot_token: str = field(default="", repr=False)

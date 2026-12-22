@@ -8,7 +8,7 @@ semester = ""
 # Preencha se houver mais de um vínculo discente.
 registration = ""
 timeout_seconds = 45
-request_delay_seconds = 2
+request_delay_seconds = 0.5
 headless = true
 # http: requisições diretas; browser: compatibilidade com Playwright/Chromium.
 transport = "http"

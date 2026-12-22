@@ -19,12 +19,13 @@ BASE = "https://sigaa.example.test/sigaa"
 class SigaaAdapter(BaseAdapter):
     """Servidor fictício que exige o ViewState da página atual, como o JSF real."""
 
-    def __init__(self, *, wrong_course=False):
+    def __init__(self, *, wrong_course=False, all_reports=False):
         self.view = 0
         self.active = "101"
         self.visited = []
         self.calls = []
         self.wrong_course = wrong_course
+        self.all_reports = all_reports
 
     def page(self, html):
         soup = BeautifulSoup(html, "html.parser")
@@ -93,8 +94,16 @@ class SigaaAdapter(BaseAdapter):
             html = self.classroom()
         elif path.endswith("grades"):
             self.visited.append(self.active)
-            if self.active == "105":
-                code = "WRONG999" if self.wrong_course else "CMP105"
+            if self.active == "105" or self.all_reports:
+                code = {
+                    "101": "MAT101",
+                    "102": "FIS102",
+                    "103": "EST103",
+                    "104": "LET104",
+                    "105": "CMP105",
+                }[self.active]
+                if self.wrong_course:
+                    code = "WRONG999"
                 html = f"""<div id="relatorio"><h3>{code} - SISTEMAS (2026.2)</h3>
                 <table class="tabelaRelatorio"><thead><tr><th>Nome</th><th>Unid. 1</th>
                 <th>Unid. 2</th></tr></thead><tbody><tr><td>Aluno fictício</td>
@@ -143,6 +152,7 @@ def test_http_collects_all_five_using_fresh_forms_and_reports_empty_courses(caps
     assert "1 campo(s) preenchido(s) de 2" in log
     assert "test-password" not in log and "6.3" not in log
     assert not any(path.endswith("turmas.jsf") for _, path in adapter.calls)
+    assert not any(path.endswith("index.jsf") for _, path in adapter.calls)
 
 
 def test_http_rejects_report_for_a_different_course():
@@ -154,6 +164,19 @@ def test_http_rejects_report_for_a_different_course():
     crawler.session.mount("https://", SigaaAdapter(wrong_course=True))
     with pytest.raises(MonitorError, match="não corresponde"):
         crawler.collect()
+
+
+def test_http_reloads_classroom_after_a_report_without_switcher():
+    crawler = HttpSigaaCrawler(
+        Settings(
+            base_url=BASE, username="test-user", password="test-password", request_delay_seconds=0
+        )
+    )
+    adapter = SigaaAdapter(all_reports=True)
+    crawler.session.mount("https://", adapter)
+    result = crawler.collect()
+    assert len(result) == 5 and all(grades[0].value == "6.3" for _, grades in result)
+    assert sum(path.endswith("index.jsf") for _, path in adapter.calls) == 4
 
 
 @pytest.mark.parametrize("target", ["http://sigaa.example.test/login", "https://other.test/login"])
@@ -265,3 +288,25 @@ def test_http_stops_when_login_is_refused(monkeypatch):
     monkeypatch.setattr(crawler, "_submit", lambda *args: page)
     with pytest.raises(MonitorError, match="Login recusado"):
         crawler.collect()
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ("<h1>Usuário Não Autorizado</h1>", "acesso recusado"),
+        ("<h1>O endereço digitado não é válido</h1>", "navegação recusada"),
+        ("%PDF-1.4", "devolveu PDF"),
+        ("<table><tr><td>Aluno</td></tr></table>", "1 tabela(s) HTML"),
+    ],
+)
+def test_http_diagnoses_mobile_notes_from_actual_menu_link(monkeypatch, tmp_path, reply, expected):
+    crawler = HttpSigaaCrawler(Settings(base_url=BASE))
+    menu = HtmlPage(BASE, """<a id="form-portal-discente:lnkMinhasNotas">Minhas Notas</a>""")
+    monkeypatch.setattr(crawler, "_login", lambda: None)
+    monkeypatch.setattr(crawler, "_get", lambda path: menu)
+    monkeypatch.setattr(crawler, "_click", lambda page, anchor: HtmlPage(BASE, reply))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MONITOR_DEBUG_LAYOUT", "true")
+    assert expected in crawler.diagnose()
+    diagnostic = tmp_path / "diagnostics" / "report-layout-mobile.html"
+    assert diagnostic.exists() is not reply.startswith("%PDF")

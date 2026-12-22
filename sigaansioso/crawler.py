@@ -58,6 +58,10 @@ class SigaaCrawler:
             return self._collect(page)
 
     def diagnose(self) -> str:
+        if self.settings.transport == "http":
+            from .http_crawler import HttpSigaaCrawler
+
+            return HttpSigaaCrawler(self.settings).diagnose()
         with self._session() as page:
             self._login(page)
             self._goto(page, "/portais/discente/discente.jsf")

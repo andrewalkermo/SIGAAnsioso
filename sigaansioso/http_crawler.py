@@ -1,8 +1,10 @@
 """Navegação HTTP dos formulários publicados pelo SIGAA, sem executar JavaScript."""
 
+import os
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlencode, urljoin, urlsplit
 
 import requests
@@ -14,10 +16,12 @@ from .parsing import (
     Course,
     Grade,
     has_no_grades_notice,
+    normalized,
     parse_classroom_courses,
     parse_courses,
     parse_grades,
     resolve_classroom_course,
+    sanitized_layout,
     text,
 )
 
@@ -233,6 +237,56 @@ class HttpSigaaCrawler:
             return classroom, complete
         raise MonitorError("Nenhuma lista de turmas reconhecida no portal.")
 
+    def diagnose(self) -> str:
+        try:
+            self._login()
+            self._progress("verificando Minhas Notas na versão móvel")
+            page = self._get("/mobile/touch/menu.jsf")
+            self._check(page)
+            links = [
+                a for a in page.soup.select("a[id]") if str(a["id"]).endswith(":lnkMinhasNotas")
+            ]
+            if len(links) != 1:
+                return "Atalho mobile 'Minhas Notas' não encontrado neste perfil."
+            page = self._click(page, links[0])
+            if os.environ.get(
+                "MONITOR_DEBUG_LAYOUT", ""
+            ).lower() == "true" and not page.html.startswith("%PDF"):
+                directory = Path("diagnostics")
+                directory.mkdir(exist_ok=True)
+                (directory / "report-layout-mobile.html").write_text(sanitized_layout(page.html))
+            content = normalized(page.soup.get_text(" ", strip=True))
+            if any(
+                phrase in content
+                for phrase in (
+                    "usuario nao autorizado",
+                    "acesso negado",
+                    "nao possui permissao",
+                    "nao tem permissao",
+                )
+            ):
+                return "Atalho mobile 'Minhas Notas' encontrado, mas acesso recusado neste vínculo."
+            if "o endereco digitado nao e valido" in content:
+                return "Atalho mobile 'Minhas Notas' encontrado, mas navegação recusada pelo SIGAA."
+            if page.html.startswith("%PDF"):
+                return (
+                    "Atalho mobile 'Minhas Notas' devolveu PDF; "
+                    "avaliações parciais não verificadas."
+                )
+            if "comportamento inesperado" in content:
+                return "Atalho mobile 'Minhas Notas' devolveu erro interno do SIGAA."
+            return (
+                "Atalho mobile 'Minhas Notas' respondeu; "
+                f"{len(page.soup.select('table'))} tabela(s) HTML. "
+                "Conteúdo ainda precisa ser comparado às avaliações de cada turma."
+            )
+        except requests.RequestException:
+            raise MonitorError(
+                "Falha de conexão ao verificar Minhas Notas no SIGAA mobile."
+            ) from None
+        finally:
+            self.session.close()
+
     def collect(self) -> list[tuple[Course, list[Grade]]]:
         started = time.monotonic()
         try:
@@ -243,7 +297,9 @@ class HttpSigaaCrawler:
             result = []
             for index, course in enumerate(courses, 1):
                 self._progress(f"consultando {course.code} ({index}/{len(courses)})")
-                if index > 1:
+                # A resposta "sem notas" já contém o seletor com ViewState atualizado.
+                # Só recarrega a sala quando o relatório anterior não oferece esse formulário.
+                if not page.soup.select_one("form#formTurma"):
                     page = self._get("/ava/index.jsf")
                     self._check(page)
                 fresh = parse_classroom_courses(page.html, course.semester)

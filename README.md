@@ -20,6 +20,9 @@ As matérias são consultadas em sequência: a turma ativa pertence à sessão, 
 simultâneas com os mesmos cookies poderiam misturar disciplinas. Cada formulário usa o estado
 da tela recém-carregada. Os logs indicam, por matéria, a resposta de ausência de notas ou a
 quantidade de campos preenchidos, além do tempo e número de requisições da coleta completa.
+Quando a resposta de uma turma já traz o seletor com estado atualizado, ele é usado diretamente
+para abrir a próxima. Há uma pausa padrão de 0,5 segundo entre requisições, configurável em
+`request_delay_seconds`; não são feitas consultas simultâneas na mesma sessão.
 
 ## Por que consultar cada matéria?
 
@@ -37,16 +40,16 @@ garante que um relatório geral contenha todas as avaliações parciais das turm
 O endereço padrão é o [SIGAA da UFBA](https://sigaa.ufba.br/sigaa/verTelaLogin.do), confirmado
 pelo endereço informado. A página pública de login foi inspecionada e usa os campos
 `user.login` e `user.senha`. O fluxo por turma já foi validado com cinco disciplinas de um
-mesmo período na UFBA. Para investigar o menu geral no seu perfil, instale o navegador
-de compatibilidade e execute:
+mesmo período na UFBA. Para investigar também o atalho **Minhas Notas** do menu móvel, execute:
 
 ```bash
-python -m playwright install chromium
 python -m sigaansioso --diagnose
 ```
 
-Esse comando tenta abrir o relatório geral e informa se ele foi reconhecido, recusado,
-se o menu não foi encontrado ou se o resultado foi inconclusivo. Não envia Telegram nem
+Esse comando segue o link publicado no menu móvel e informa se o acesso foi recusado,
+se retornou HTML/PDF ou se o menu não foi encontrado. Um retorno HTML/PDF ainda precisa ser
+comparado às avaliações parciais. Com `SIGAA_TRANSPORT=browser`, verifica o menu geral do
+portal clássico usando Chromium. Não envia Telegram nem
 salva notas. Para testar a coleta por matéria, use `--dry-run`.
 
 ## Rodar localmente
@@ -62,7 +65,7 @@ cp settings.example.toml settings.toml
 chmod 600 settings.toml
 ```
 
-Para o modo opcional `SIGAA_TRANSPORT=browser` ou `--diagnose`, instale o Chromium com
+Para o modo opcional `SIGAA_TRANSPORT=browser`, instale o Chromium com
 `python -m playwright install chromium`. Em Linux, se faltarem bibliotecas de sistema, execute
 `python -m playwright install --with-deps chromium`. Em distribuições mínimas,
 o Node usado pelo Playwright também pode precisar de `libatomic1`.
@@ -137,10 +140,11 @@ Para conferir também as matérias sem notas, marque **send_summary**. O resumo 
 atual e entra na mesma fila persistente do Telegram; não repete automaticamente nos agendamentos.
 Se **send_summary** e **notify_current** forem marcados juntos, prevalece o resumo.
 O transporte padrão é `http`; a variável `SIGAA_TRANSPORT=browser` ativa a compatibilidade
-anterior com Chromium. O runner só instala o navegador nesse modo ou para o diagnóstico geral.
-Marque **check_general_access** para também verificar o acesso do seu perfil ao relatório
-**Ensino → Consultar Minhas Notas**, com o resultado no log da execução.
-Para investigar mudanças de layout, **debug_layout** permite salvar, em caso de falha, uma
+anterior com Chromium. O runner só instala o navegador nesse modo.
+Marque **check_general_access** para também verificar o atalho **Minhas Notas** da versão
+móvel (HTTP) ou **Ensino → Consultar Minhas Notas** (browser), com o resultado no log da execução.
+Para investigar mudanças de layout, **debug_layout** permite salvar, no diagnóstico móvel ou
+em caso de falha no navegador, uma
 cópia da tela em um artefato privado retido por um dia. Remove scripts, campos de formulário
 e parâmetros de URL; o conteúdo visível da tela pode conter dados acadêmicos. Essa opção
 fica desativada por padrão.

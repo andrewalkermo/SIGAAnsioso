@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
       check_general_access:
-        description: 'Verificar também o acesso a Ensino → Consultar Minhas Notas'
+        description: 'Verificar também o atalho Minhas Notas da versão móvel (HTTP) ou portal (browser)'
         type: boolean
         default: false
       notify_current:
@@ -100,7 +100,7 @@ jobs:
           python -m pip install -r requirements.lock
           python -m pip install --no-deps .
       - name: Instalar navegador para compatibilidade ou diagnóstico
-        if: vars.SIGAA_TRANSPORT == 'browser' || inputs.check_general_access
+        if: vars.SIGAA_TRANSPORT == 'browser'
         run: python -m playwright install --with-deps chromium
       - name: Restaurar estado anterior
         env:
@@ -143,6 +143,8 @@ jobs:
           SIGAA_USERNAME: ${{ secrets.SIGAA_USERNAME }}
           SIGAA_PASSWORD: ${{ secrets.SIGAA_PASSWORD }}
           SIGAA_REGISTRATION: ${{ secrets.SIGAA_REGISTRATION }}
+          SIGAA_TRANSPORT: ${{ vars.SIGAA_TRANSPORT || 'http' }}
+          MONITOR_DEBUG_LAYOUT: ${{ inputs.debug_layout || false }}
         run: python -m sigaansioso --diagnose
       - name: Salvar diagnóstico solicitado
         if: always() && inputs.debug_layout && hashFiles('diagnostics/*.html') != ''
