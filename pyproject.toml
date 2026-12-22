@@ -7,6 +7,8 @@ name = "sigaansioso"
 version = "0.1.0"
 description = "Monitor de notas do SIGAA com notificações pelo Telegram"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
   "beautifulsoup4==4.15.0",
@@ -16,6 +18,12 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest==9.2.0", "ruff==0.17.8"]
+
+[project.urls]
+Homepage = "https://github.com/andrewalkermo/SIGAAnsioso"
+Repository = "https://github.com/andrewalkermo/SIGAAnsioso"
+Issues = "https://github.com/andrewalkermo/SIGAAnsioso/issues"
+Documentation = "https://github.com/andrewalkermo/SIGAAnsioso/tree/main/docs"
 
 [project.scripts]
 sigaansioso = "sigaansioso.cli:main"
