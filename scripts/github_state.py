@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import requests
@@ -22,14 +23,29 @@ class RestoreError(Exception):
 
 def restore(session: requests.Session, repository: str, branch: str, destination: Path) -> bool:
     api = f"https://api.github.com/repos/{repository}"
-    response = session.get(
-        f"{api}/actions/artifacts",
-        params={"name": ARTIFACT_NAME, "per_page": 100},
-        timeout=30,
-    )
-    response.raise_for_status()
-    artifacts = response.json()["artifacts"]
-    # A API já retorna do mais novo para o mais antigo. Nunca reutiliza artefatos de PRs.
+    artifacts = []
+    # IDs/ordem da API não acompanham necessariamente a criação (inclusive em reruns).
+    # Pagina antes de escolher: o estado mais novo pode estar em outra página.
+    for page in range(1, 101):
+        response = session.get(
+            f"{api}/actions/artifacts",
+            params={"name": ARTIFACT_NAME, "per_page": 100, "page": page},
+            timeout=30,
+        )
+        response.raise_for_status()
+        batch = response.json()["artifacts"]
+        artifacts.extend(batch)
+        if len(batch) < 100:
+            break
+    else:
+        raise RestoreError(
+            "Busca de estado excedeu 10.000 artefatos; restaure um backup manualmente."
+        )
+    try:
+        artifacts.sort(key=lambda item: datetime.fromisoformat(item["created_at"]), reverse=True)
+    except (KeyError, TypeError, ValueError):
+        raise RestoreError("Data de criação ausente ou inválida nos artefatos do GitHub.") from None
+    # Nunca reutiliza artefatos de PRs, de outro repositório ou de outro workflow.
     for artifact in artifacts:
         run = artifact.get("workflow_run") or {}
         if run.get("head_branch") != branch:
@@ -62,11 +78,10 @@ def restore(session: requests.Session, repository: str, branch: str, destination
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(content)
         destination.chmod(0o600)
-        print("Estado anterior restaurado.")
+        print(
+            f"Estado anterior restaurado: execução {run['id']}, criado em {artifact['created_at']}."
+        )
         return True
-    # Não assume 'primeiro uso' se a busca foi truncada e pode haver estado mais antigo.
-    if len(artifacts) >= 100:
-        raise RestoreError("Busca de artefatos excedeu o limite. Restaure o estado manualmente.")
     # O GitHub pode excluir completamente um artefato expirado, em vez de listá-lo como expired.
     response = session.get(
         f"{api}/actions/workflows/monitor.yml/runs",

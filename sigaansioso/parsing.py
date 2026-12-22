@@ -383,14 +383,6 @@ def parse_grades(html: str, course: Course, registration: str = "") -> list[Grad
     cells = _grid(rows)[0]
     if len(cells) != len(header[0]):
         raise MonitorError("Colunas de notas desalinhadas; estado anterior preservado.")
-    situation = ""
-    for index, cell in enumerate(header[0]):
-        if cell and normalized(text(cell)) in {"sit.", "sit", "situacao"}:
-            situation = normalized(text(cells[index]))
-    final_result = bool(
-        re.fullmatch(r"apr[nf]?|rep[nf]?", situation)
-        or situation.startswith(("aprovad", "reprovad"))
-    )
     ignored = {
         "",
         "matricula",
@@ -399,6 +391,9 @@ def parse_grades(html: str, course: Course, registration: str = "") -> list[Grad
         "sit",
         "situacao",
         "faltas",
+        # A sala calcula Resultado/Sit. mesmo antes da consolidação oficial.
+        # O resultado final é acompanhado pelo relatório consolidado, em outra consulta.
+        "resultado",
         "total de faltas",
         "frequencia",
         "% frequencia",
@@ -415,10 +410,6 @@ def parse_grades(html: str, course: Course, registration: str = "") -> list[Grad
                 if label and (not labels or labels[-1] != label):
                     labels.append(label)
         if not labels or normalized(labels[0]) in ignored:
-            continue
-        # Na UFBA a sala pode repetir a média parcial em Resultado, mesmo com Sit. "--".
-        # O consolidado deixa o resultado final vazio nesse caso. Não mistura os dois valores.
-        if normalized(labels[0]) == "resultado" and not final_result:
             continue
         if value_cell is None or leaf is None:
             raise MonitorError("Célula de nota ausente.")

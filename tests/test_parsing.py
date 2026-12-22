@@ -221,19 +221,7 @@ def test_multirow_grade_headers_zero_and_blank_grades():
     assert grades[0].label == "Unidade 1 / Primeira prova"
 
 
-def test_ufba_numeric_result_is_a_grade_and_situation_remains_ignored():
-    html = (FIXTURES / "grades.html").read_text()
-    html = html.replace("Média Final", "Resultado").replace(
-        "<td>--</td><td>4</td><td>MATRICULADO</td>",
-        "<td>7,25</td><td>4</td><td>APR</td>",
-    )
-    grades = parse_grades(html, COURSE)
-    result = next(grade for grade in grades if grade.id == "column:resultado")
-    assert result.value == "7.25"
-    assert len(grades) == 6
-
-
-@pytest.mark.parametrize("situation", ["--", "MATRICULADO", "CURSANDO"])
+@pytest.mark.parametrize("situation", ["--", "MATRICULADO", "CURSANDO", "APR", "REP"])
 def test_ufba_provisional_result_is_not_a_second_published_grade(situation):
     html = (FIXTURES / "grades.html").read_text().replace("Média Final", "Resultado")
     html = html.replace("<td>--</td><td>4</td>", "<td>8,5</td><td>4</td>")
@@ -243,10 +231,10 @@ def test_ufba_provisional_result_is_not_a_second_published_grade(situation):
 
 
 def test_ufba_final_zero_result_remains_a_valid_grade():
-    html = (FIXTURES / "grades.html").read_text().replace("Média Final", "Resultado")
-    html = html.replace("<td>--</td><td>4</td>", "<td>0,0</td><td>4</td>")
-    html = html.replace("MATRICULADO", "REP")
-    grade = next(g for g in parse_grades(html, COURSE) if g.id == "column:resultado")
+    html = (FIXTURES / "consolidated_grades.html").read_text()
+    html = html.replace("<td>6,3</td><td></td><td>--</td>", "<td>6,3</td><td></td><td>0,0</td>")
+    collected = parse_consolidated_grades(html)
+    grade = next(g for g in collected[-1][1] if g.id == "column:resultado")
     assert grade.value == "0"
 
 

@@ -1,9 +1,10 @@
 import json
+from pathlib import Path
 
 import pytest
 
 from sigaansioso.errors import MonitorError
-from sigaansioso.parsing import Course, Grade
+from sigaansioso.parsing import Course, Grade, parse_consolidated_grades, parse_grades
 from sigaansioso.state import deliver_pending, load_state, prepare_state, save_state, state_lock
 
 COURSE = Course("101", "MAT101", "Cálculo", "2026.2")
@@ -155,6 +156,27 @@ def test_switching_sources_deduplicates_unit_and_recovery_but_keeps_assessments(
     assert "column:unidade 1 / media" not in state["courses"][COURSE.key]["grades"]
     _, changes = prepare_state(state, [(COURSE, old_grades)], "scope")
     assert changes == 0
+
+
+def test_full_source_cycle_does_not_republish_derived_classroom_result():
+    consolidated = parse_consolidated_grades(
+        (Path(__file__).parent / "fixtures/consolidated_grades.html").read_text()
+    )
+    course = consolidated[-1][0]
+    classroom = """<div id="relatorio"><h3>CMP105 - SISTEMAS (2026.2)</h3>
+        <table class="tabelaRelatorio"><thead><tr><th>Nome</th><th>Unid. 1</th>
+        <th>Reposição</th><th>Resultado</th><th>Sit.</th></tr></thead><tbody><tr>
+        <td>Aluno fictício</td><td>6,3</td><td></td><td>6,3</td><td>APR</td>
+        </tr></tbody></table></div>"""
+    initial, _ = prepare_state(None, consolidated, "scope")
+    detailed, changes = prepare_state(initial, [(course, parse_grades(classroom, course))], "scope")
+    assert changes == 0
+    final, changes = prepare_state(detailed, consolidated, "scope")
+    assert changes == 0 and final["pending"] == []
+    assert (
+        sum(g["value"] is not None for c in final["courses"].values() for g in c["grades"].values())
+        == 1
+    )
 
 
 @pytest.mark.parametrize("timestamp", [None, True, -1, "secret", float("nan")])
