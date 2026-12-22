@@ -18,6 +18,7 @@ from .parsing import (
     has_no_grades_notice,
     normalized,
     parse_classroom_courses,
+    parse_consolidated_grades,
     parse_courses,
     parse_grades,
     resolve_classroom_course,
@@ -90,6 +91,7 @@ class HttpSigaaCrawler:
         self.requests_count = 0
         self.last_response = 0.0
         self.stage = "inicialização HTTP"
+        self.last_source = ""
 
     def _progress(self, stage: str) -> None:
         self.stage = stage
@@ -275,6 +277,15 @@ class HttpSigaaCrawler:
                 )
             if "comportamento inesperado" in content:
                 return "Atalho mobile 'Minhas Notas' devolveu erro interno do SIGAA."
+            try:
+                collected = parse_consolidated_grades(page.html, self.settings.semester)
+            except MonitorError:
+                pass
+            else:
+                return (
+                    "Relatório consolidado nativo reconhecido: "
+                    f"{len(collected)} matéria(s) no período {collected[0][0].semester}."
+                )
             return (
                 "Atalho mobile 'Minhas Notas' respondeu; "
                 f"{len(page.soup.select('table'))} tabela(s) HTML. "
@@ -287,10 +298,44 @@ class HttpSigaaCrawler:
         finally:
             self.session.close()
 
+    def _collect_consolidated(self) -> list[tuple[Course, list[Grade]]]:
+        self._progress("abrindo relatório consolidado pelo menu móvel")
+        page = self._get("/mobile/touch/menu.jsf")
+        self._check(page)
+        links = [a for a in page.soup.select("a[id]") if str(a["id"]).endswith(":lnkMinhasNotas")]
+        if len(links) != 1:
+            raise MonitorError("Atalho Minhas Notas não encontrado no menu móvel.")
+        page = self._click(page, links[0])
+        result = parse_consolidated_grades(page.html, self.settings.semester)
+        for course, grades in result:
+            count = sum(g.value is not None for g in grades)
+            self._progress(f"{course.code}: relatório consolidado; {count} campo(s) preenchido(s)")
+        self.last_source = "consolidated"
+        return result
+
+    def _finish(self, result, started):
+        self._progress(
+            f"coleta completa em {time.monotonic() - started:.1f}s; "
+            f"{self.requests_count} requisições HTTP (incluindo redirects)"
+        )
+        return result
+
     def collect(self) -> list[tuple[Course, list[Grade]]]:
         started = time.monotonic()
         try:
-            page, courses = self._courses(self._login())
+            page = self._login()
+            if self.settings.grade_source != "classrooms":
+                try:
+                    result = self._collect_consolidated()
+                except MonitorError:
+                    if self.settings.grade_source != "auto":
+                        raise
+                    self._progress("relatório consolidado indisponível; consultando por matéria")
+                    page = self._get("/portais/discente/discente.jsf")
+                    self._check(page)
+                else:
+                    return self._finish(result, started)
+            page, courses = self._courses(page)
             self._progress(
                 f"{len(courses)} turma(s) encontrada(s) no período {courses[0].semester}"
             )
@@ -322,11 +367,8 @@ class HttpSigaaCrawler:
                 )
                 self._progress(f"{current.code}: {status}")
                 result.append((current, grades))
-            self._progress(
-                f"coleta completa em {time.monotonic() - started:.1f}s; "
-                f"{self.requests_count} requisições HTTP (incluindo redirects)"
-            )
-            return result
+            self.last_source = "classrooms"
+            return self._finish(result, started)
         except requests.RequestException:
             raise MonitorError(
                 f"Falha de conexão HTTP com o SIGAA na etapa '{self.stage}'."

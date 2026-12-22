@@ -19,6 +19,8 @@ class Settings:
     request_delay_seconds: float = 0.5
     headless: bool = True
     transport: str = "http"
+    grade_source: str = "auto"
+    detail_interval_seconds: float = 21600
     bot_token: str = field(default="", repr=False)
     chat_id: str = field(default="", repr=False)
     state_file: Path = Path("data/state.json")
@@ -27,6 +29,10 @@ class Settings:
     def validate(self, *, sigaa: bool = True, telegram: bool = True) -> None:
         if self.transport not in {"http", "browser"}:
             raise MonitorError("SIGAA_TRANSPORT deve ser http ou browser.")
+        if self.grade_source not in {"auto", "consolidated", "classrooms"}:
+            raise MonitorError("SIGAA_GRADE_SOURCE deve ser auto, consolidated ou classrooms.")
+        if not math.isfinite(self.detail_interval_seconds) or self.detail_interval_seconds < 60:
+            raise MonitorError("SIGAA_DETAIL_INTERVAL_SECONDS deve ser de pelo menos 60 segundos.")
         try:
             url = urlsplit(self.base_url)
             _ = url.port
@@ -81,6 +87,8 @@ def load_settings(path: Path) -> Settings:
                 "request_delay_seconds": float,
                 "headless": _boolean,
                 "transport": str,
+                "grade_source": str,
+                "detail_interval_seconds": float,
             },
             "telegram": {"bot_token": str, "chat_id": str},
             "monitor": {"state_file": Path, "notify_existing": _boolean},

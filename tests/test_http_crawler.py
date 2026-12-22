@@ -130,7 +130,11 @@ class SigaaAdapter(BaseAdapter):
 
 def test_http_collects_all_five_using_fresh_forms_and_reports_empty_courses(capsys):
     settings = Settings(
-        base_url=BASE, username="test-user", password="test-password", request_delay_seconds=0
+        base_url=BASE,
+        username="test-user",
+        password="test-password",
+        request_delay_seconds=0,
+        grade_source="classrooms",
     )
     crawler = HttpSigaaCrawler(settings)
     adapter = SigaaAdapter()
@@ -158,7 +162,11 @@ def test_http_collects_all_five_using_fresh_forms_and_reports_empty_courses(caps
 def test_http_rejects_report_for_a_different_course():
     crawler = HttpSigaaCrawler(
         Settings(
-            base_url=BASE, request_delay_seconds=0, username="test-user", password="test-password"
+            base_url=BASE,
+            request_delay_seconds=0,
+            username="test-user",
+            password="test-password",
+            grade_source="classrooms",
         )
     )
     crawler.session.mount("https://", SigaaAdapter(wrong_course=True))
@@ -169,7 +177,11 @@ def test_http_rejects_report_for_a_different_course():
 def test_http_reloads_classroom_after_a_report_without_switcher():
     crawler = HttpSigaaCrawler(
         Settings(
-            base_url=BASE, username="test-user", password="test-password", request_delay_seconds=0
+            base_url=BASE,
+            username="test-user",
+            password="test-password",
+            request_delay_seconds=0,
+            grade_source="classrooms",
         )
     )
     adapter = SigaaAdapter(all_reports=True)
@@ -236,6 +248,73 @@ def test_jsf_does_not_evaluate_nonliteral_parameters():
 def test_http_is_default_transport(monkeypatch):
     monkeypatch.setattr(HttpSigaaCrawler, "collect", lambda self: ["http"])
     assert SigaaCrawler(Settings()).collect() == ["http"]
+
+
+def test_consolidated_collection_uses_only_login_and_native_report():
+    class ConsolidatedAdapter(SigaaAdapter):
+        def send(self, request, **kwargs):
+            if urlsplit(request.url).path != "/sigaa/mobile/touch/menu.jsf":
+                return super().send(request, **kwargs)
+            self.calls.append((request.method, urlsplit(request.url).path))
+            if request.method == "POST":
+                data = parse_qs(request.body)
+                assert data["javax.faces.ViewState"] == [str(self.view)]
+                assert "form-portal-discente:lnkMinhasNotas" in data
+                html = (FIXTURES / "consolidated_grades.html").read_text()
+            else:
+                self.view += 1
+                html = f'''<form id="mobile" action="/sigaa/mobile/touch/menu.jsf">
+                    <input name="javax.faces.ViewState" value="{self.view}">
+                    <a id="form-portal-discente:lnkMinhasNotas" href="#" onclick="
+                    jsfcljs(document.getElementById('mobile'),
+                    {{'form-portal-discente:lnkMinhasNotas':'notes'}},'_blank')">Minhas Notas</a>
+                    </form>'''
+            response = requests.Response()
+            response.status_code = 200
+            response.encoding = "utf-8"
+            response._content = html.encode()
+            response._content_consumed = True
+            return response
+
+    crawler = HttpSigaaCrawler(
+        Settings(
+            base_url=BASE,
+            username="test-user",
+            password="test-password",
+            request_delay_seconds=0,
+            grade_source="consolidated",
+        )
+    )
+    adapter = ConsolidatedAdapter()
+    crawler.session.mount("https://", adapter)
+    result = crawler.collect()
+    assert len(result) == 5 and crawler.last_source == "consolidated"
+    assert len(adapter.calls) == 4 and adapter.visited == []
+
+
+def test_auto_falls_back_to_classrooms_if_native_menu_is_unavailable(monkeypatch):
+    crawler = HttpSigaaCrawler(
+        Settings(
+            base_url=BASE,
+            username="test-user",
+            password="test-password",
+            request_delay_seconds=0,
+        )
+    )
+    adapter = SigaaAdapter()
+    crawler.session.mount("https://", adapter)
+    original_get = crawler._get
+
+    def get(path):
+        if path == "/mobile/touch/menu.jsf":
+            return HtmlPage(BASE, "<h1>Menu sem notas</h1>")
+        if path == "/portais/discente/discente.jsf":
+            return HtmlPage(BASE, adapter.page((FIXTURES / "portal_courses.html").read_text()))
+        return original_get(path)
+
+    monkeypatch.setattr(crawler, "_get", get)
+    assert len(crawler.collect()) == 5
+    assert crawler.last_source == "classrooms"
 
 
 def test_http_form_respects_page_encoding_and_hidden_state(monkeypatch):

@@ -52,7 +52,10 @@ class SigaaCrawler:
         if self.settings.transport == "http":
             from .http_crawler import HttpSigaaCrawler
 
-            return HttpSigaaCrawler(self.settings).collect()
+            crawler = HttpSigaaCrawler(self.settings)
+            collected = crawler.collect()
+            self.last_source = crawler.last_source
+            return collected
         with self._session() as page:
             self._login(page)
             return self._collect(page)

@@ -12,6 +12,10 @@ request_delay_seconds = 0.5
 headless = true
 # http: requisições diretas; browser: compatibilidade com Playwright/Chromium.
 transport = "http"
+# auto: relatório consolidado nas consultas normais e detalhes por matéria a cada 6 horas.
+# consolidated: somente consolidado; classrooms: sempre por matéria.
+grade_source = "auto"
+detail_interval_seconds = 21600
 
 [telegram]
 bot_token = ""

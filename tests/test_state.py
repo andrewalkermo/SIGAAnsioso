@@ -136,3 +136,32 @@ def test_state_is_private_atomic_json(tmp_path):
     save_state(path, state)
     assert json.loads(path.read_text()) == state
     assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_switching_sources_deduplicates_unit_and_recovery_but_keeps_assessments():
+    old_grades = [
+        Grade("column:unidade 1 / media", "Unidade 1 / Média", "8"),
+        Grade("column:recuperacao", "Recuperação", None),
+        Grade("assessment:123", "Unid. 1 / Trabalho", "9"),
+    ]
+    previous, _ = prepare_state(None, [(COURSE, old_grades)], "scope")
+    new_grades = [
+        Grade("column:unid. 1", "Unidade. 1", "8"),
+        Grade("column:reposicao", "Reposição", None),
+    ]
+    state, changes = prepare_state(previous, [(COURSE, new_grades)], "scope")
+    assert changes == 0 and state["pending"] == []
+    assert state["courses"][COURSE.key]["grades"]["assessment:123"]["value"] == "9"
+    assert "column:unidade 1 / media" not in state["courses"][COURSE.key]["grades"]
+    _, changes = prepare_state(state, [(COURSE, old_grades)], "scope")
+    assert changes == 0
+
+
+@pytest.mark.parametrize("timestamp", [None, True, -1, "secret", float("nan")])
+def test_invalid_detail_check_timestamp_preserves_state(tmp_path, timestamp):
+    state, _ = prepare_state(None, collect("8"), "scope")
+    state["last_detailed_check"] = timestamp
+    path = tmp_path / "state.json"
+    save_state(path, state)
+    with pytest.raises(MonitorError, match="Estado inválido"):
+        load_state(path, "scope")

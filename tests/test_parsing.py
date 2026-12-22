@@ -8,6 +8,7 @@ from sigaansioso.parsing import (
     course_action_shape,
     page_structure,
     parse_classroom_courses,
+    parse_consolidated_grades,
     parse_courses,
     parse_grades,
     report_structure,
@@ -223,13 +224,44 @@ def test_multirow_grade_headers_zero_and_blank_grades():
 def test_ufba_numeric_result_is_a_grade_and_situation_remains_ignored():
     html = (FIXTURES / "grades.html").read_text()
     html = html.replace("Média Final", "Resultado").replace(
-        '<td>--</td><td>4</td><td>MATRICULADO</td>',
-        '<td>7,25</td><td>4</td><td>APR</td>',
+        "<td>--</td><td>4</td><td>MATRICULADO</td>",
+        "<td>7,25</td><td>4</td><td>APR</td>",
     )
     grades = parse_grades(html, COURSE)
     result = next(grade for grade in grades if grade.id == "column:resultado")
     assert result.value == "7.25"
     assert len(grades) == 6
+
+
+def test_consolidated_current_period_lists_five_and_preserves_blank_grades():
+    collected = parse_consolidated_grades((FIXTURES / "consolidated_grades.html").read_text())
+    assert len(collected) == 5
+    assert all(course.semester == "2026.2" for course, _ in collected)
+    assert all(grade.value is None for _, grades in collected[:4] for grade in grades)
+    assert [(g.id, g.value) for g in collected[4][1]] == [
+        ("column:unid. 1", "6.3"),
+        ("column:reposicao", None),
+        ("column:resultado", None),
+    ]
+    old = parse_consolidated_grades((FIXTURES / "consolidated_grades.html").read_text(), "2026.1")
+    assert len(old) == 1 and old[0][1][0].value == "8.5"
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        ("Relatório de Notas do Aluno(a)", "Portal Discente"),
+        ("<caption>2026.1</caption>", "<caption>2026.2</caption>"),
+        ("<td>CMP105</td>", "<td>MAT101</td>"),
+        ("<td>6,3</td>", ""),
+        ("<td>6,3</td>", "<td>indisponível</td>"),
+        ("<th>Resultado</th>", "<th>Desconhecido</th>"),
+    ],
+)
+def test_consolidated_unknown_or_partial_layout_fails(before, after):
+    html = (FIXTURES / "consolidated_grades.html").read_text().replace(before, after)
+    with pytest.raises(MonitorError):
+        parse_consolidated_grades(html)
 
 
 @pytest.mark.parametrize(

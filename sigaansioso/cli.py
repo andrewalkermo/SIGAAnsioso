@@ -1,6 +1,7 @@
 import argparse
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from .config import Settings, load_settings
@@ -54,7 +55,32 @@ def run_once(
         # Entrega uma fila já persistida mesmo que o SIGAA esteja indisponível nesta execução.
         if previous is not None and not dry_run:
             sent = deliver_pending(previous, settings.state_file, notifier.send)
-        collected = SigaaCrawler(settings).collect()
+        crawl_settings = settings
+        if settings.transport == "http" and settings.grade_source == "auto":
+            last_detail = (previous or {}).get("last_detailed_check", 0)
+            if time.time() - last_detail >= settings.detail_interval_seconds:
+                print(
+                    "Consulta detalhada das matérias: intervalo de verificação atingido.",
+                    flush=True,
+                )
+                crawl_settings = replace(settings, grade_source="classrooms")
+        crawler = SigaaCrawler(crawl_settings)
+        collected = crawler.collect()
+        if previous and getattr(crawler, "last_source", "") == "consolidated":
+            periods = {course.semester for course, _ in collected}
+            expected = {
+                (course["semester"], course["code"])
+                for course in previous["courses"].values()
+                if course["semester"] in periods
+            }
+            found = {(course.semester, course.code) for course, _ in collected}
+            if expected - found:
+                if settings.grade_source != "auto":
+                    raise MonitorError("O relatório consolidado omitiu disciplinas já monitoradas.")
+                print("Relatório incompleto; conferindo a lista completa por matéria.", flush=True)
+                crawl_settings = replace(settings, grade_source="classrooms")
+                crawler = SigaaCrawler(crawl_settings)
+                collected = crawler.collect()
         state, changes = prepare_state(
             previous,
             collected,
@@ -68,6 +94,12 @@ def run_once(
                 f"{len(state['pending'])} mensagem(ns) na fila projetada. Estado preservado."
             )
             return
+        if (
+            settings.transport == "browser"
+            or crawl_settings.grade_source == "classrooms"
+            or getattr(crawler, "last_source", "") == "classrooms"
+        ):
+            state["last_detailed_check"] = time.time()
         if send_summary:
             state["pending"].extend(summary_messages(collected))
         save_state(settings.state_file, state)

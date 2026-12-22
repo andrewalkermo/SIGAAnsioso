@@ -424,3 +424,81 @@ def parse_grades(html: str, course: Course, registration: str = "") -> list[Grad
     if not grades or len({g.id for g in grades}) != len(grades):
         raise MonitorError("Avaliações ausentes ou duplicadas; revise o layout da tabela.")
     return grades
+
+
+def canonical_grade_label(label: str) -> str:
+    value = normalized(label)
+    unit = re.fullmatch(r"unid(?:ade)?\.?\s*(\d+)(?:\s*/\s*(?:nota|media))?", value)
+    if unit:
+        return f"unid. {int(unit[1])}"
+    return "reposicao" if value == "recuperacao" else value
+
+
+def parse_consolidated_grades(html: str, semester: str = "") -> list[tuple[Course, list[Grade]]]:
+    """Relatório nativo aberto por Minhas Notas no menu móvel da UFBA."""
+    soup = BeautifulSoup(html, "html.parser")
+    report = soup.select_one("#relatorio")
+    if report is None or not any(
+        normalized(text(h)).startswith("relatorio de notas do aluno")
+        for h in report.select("h1,h2,h3")
+    ):
+        raise MonitorError("Relatório consolidado de notas não reconhecido.")
+    tables = {}
+    for table in report.select("table.tabelaRelatorio"):
+        caption = table.find("caption", recursive=False)
+        period = _period(text(caption)) if caption else ""
+        if not period or period in tables:
+            raise MonitorError("Período ausente ou duplicado no relatório consolidado.")
+        tables[period] = table
+    if not tables:
+        raise MonitorError("Relatório consolidado sem tabelas de notas.")
+    selected = semester or max(tables, key=lambda p: tuple(map(int, p.split("."))))
+    if selected not in tables:
+        raise MonitorError("Sem notas do semestre configurado no relatório consolidado.")
+    table = tables[selected]
+    header = _grid(table.select("thead > tr"))
+    if len(header) != 1 or any(cell is None for cell in header[0]):
+        raise MonitorError("Cabeçalho consolidado desconhecido; use a consulta por matéria.")
+    labels = [text(cell) for cell in header[0]]
+    columns = [normalized(label) for label in labels]
+    if columns[:2] != ["codigo", "disciplina"]:
+        raise MonitorError("Identificação das disciplinas ausente no relatório consolidado.")
+    grade_columns = []
+    ignored = {"faltas", "situacao", "sit.", "sit", "total de faltas"}
+    for index, label in enumerate(labels[2:], 2):
+        key = canonical_grade_label(label)
+        if key in ignored:
+            continue
+        if not (
+            re.fullmatch(r"unid\. \d+", key)
+            or key
+            in {
+                "reposicao",
+                "resultado",
+                "media final",
+                "nota final",
+                "media",
+            }
+        ):
+            raise MonitorError("Coluna desconhecida no relatório consolidado.")
+        grade_columns.append((index, key, label))
+    if not grade_columns or len({key for _, key, _ in grade_columns}) != len(grade_columns):
+        raise MonitorError("Colunas de notas ausentes ou duplicadas no relatório consolidado.")
+    result, codes = [], set()
+    for row in table.select("tbody > tr"):
+        cells = row.find_all("td", recursive=False)
+        if len(cells) != len(labels):
+            raise MonitorError("Linha de disciplina desalinhada no relatório consolidado.")
+        code, name = text(cells[0]), text(cells[1])
+        if not re.fullmatch(r"[A-Za-z]+[\w.-]*\d[\w.-]*", code) or not name or code in codes:
+            raise MonitorError("Disciplina inválida ou duplicada no relatório consolidado.")
+        codes.add(code)
+        course = Course(f"code:{code}", code, name, selected)
+        grades = [
+            Grade(f"column:{key}", label, _grade_value(text(cells[index])))
+            for index, key, label in grade_columns
+        ]
+        result.append((course, grades))
+    if not result:
+        raise MonitorError("Sem disciplinas no relatório consolidado.")
+    return result

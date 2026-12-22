@@ -4,19 +4,27 @@ Monitor das suas notas no SIGAA, inspirado no [AnSIAC](https://github.com/andrew
 Feito em Python 3.11+ com Requests, Beautiful Soup e Telegram. Roda localmente
 ou nos runners do GitHub Actions, sem precisar manter o computador ligado.
 
-O monitor entra com sua conta, lista as turmas do período e consulta **Alunos → Ver Notas**
-em cada disciplina. Avisa quando uma nota numérica é publicada ou alterada, incluindo
-avaliações parciais, unidades, recuperação e médias presentes na tabela. `0,0` é uma nota;
-campos vazios e `--` ainda não são. Faltas e situação não geram notificações.
+O monitor entra com sua conta e avisa quando uma nota numérica é publicada ou alterada.
+O modo padrão `auto` combina duas consultas:
 
-Na UFBA, o resumo do Portal Discente pode mostrar menos matérias que a lista de matrículas.
+- **A cada 30 minutos:** abre **Minhas Notas** no menu móvel e lê o relatório consolidado
+  nativo, com todas as disciplinas do período, unidades, recuperação e resultado final.
+- **A cada 6 horas:** entra em **Alunos → Ver Notas** de cada matéria para também acompanhar
+  provas e trabalhos individuais que podem não aparecer no consolidado.
+
+O horário da última coleta detalhada fica salvo no estado entre os runners. No primeiro uso,
+ou ao migrar um estado que ainda não tem esse horário, faz a coleta detalhada para criar a
+referência completa. Uma falha não avança esse horário. `0,0` é uma nota; campos vazios e `--`
+ainda não são. Faltas e situação não geram notificações.
+
+Na consulta detalhada, o resumo do Portal Discente pode mostrar menos matérias que a lista de matrículas.
 O coletor abre uma sala virtual e confere o seletor **Trocar de Turma** para consultar a lista
 completa do semestre. Se um item dessa lista não puder ser identificado, interrompe a coleta
 em vez de ignorar a matéria silenciosamente.
 
 A coleta padrão usa **HTTP direto**, com uma sessão e os formulários JSF enviados pelo próprio
 SIGAA. Não baixa imagens, scripts ou estilos, nem precisa iniciar ou instalar Chromium no runner.
-As matérias são consultadas em sequência: a turma ativa pertence à sessão, portanto consultas
+Na consulta detalhada, as matérias são consultadas em sequência: a turma ativa pertence à sessão, portanto consultas
 simultâneas com os mesmos cookies poderiam misturar disciplinas. Cada formulário usa o estado
 da tela recém-carregada. Os logs indicam, por matéria, a resposta de ausência de notas ou a
 quantidade de campos preenchidos, além do tempo e número de requisições da coleta completa.
@@ -24,18 +32,26 @@ Quando a resposta de uma turma já traz o seletor com estado atualizado, ele é 
 para abrir a próxima. Há uma pausa padrão de 0,5 segundo entre requisições, configurável em
 `request_delay_seconds`; não são feitas consultas simultâneas na mesma sessão.
 
-## Por que consultar cada matéria?
+## Consulta direta na UFBA
 
 O mapeamento específico da UFBA no projeto
 [sigaa-ufba-api](https://github.com/caioalcarria/sigaa-ufba-api/blob/main/docs/mapeamento/turma_virtual.md)
-confirma que a rota agregada `/v1/notas` dessa integração abre cada turma e consulta **Ver Notas**.
-Ela é uma API criada pelo projeto, não um endpoint nativo de consulta única do SIGAA.
-Esse trabalho também serviu de referência para a navegação HTTP dos formulários JSF.
+documenta uma rota agregada `/v1/notas` que consulta **Ver Notas** em cada turma. Esse trabalho
+serviu de referência para a navegação HTTP dos formulários JSF.
 Não é preciso enviar suas credenciais a uma API de terceiros: o monitor conversa com o SIGAA.
 
-Algumas instalações oferecem **Ensino → Consultar Minhas Notas**. A ausência desse menu
-em um perfil não prova que não exista outra consulta consolidada na instituição; tampouco
-garante que um relatório geral contenha todas as avaliações parciais das turmas.
+Foi validado na UFBA um caminho nativo mais direto: após o login, o monitor acessa
+`/sigaa/mobile/touch/menu.jsf` e segue o link `lnkMinhasNotas` enviado pelo servidor.
+Ele abre **Relatório de Notas do Aluno(a)**, com uma tabela por semestre e as disciplinas em linhas.
+A tabela do período validado contém as cinco matérias, inclusive as quatro sem notas lançadas.
+As notas de unidade foram comparadas com a consulta detalhada e coincidiram.
+
+O semestre é selecionado pela legenda da tabela. Notas de períodos anteriores não são misturadas
+às atuais, mesmo quando uma disciplina foi cursada mais de uma vez. O monitor mantém a identidade
+das unidades e da recuperação ao alternar as duas fontes, preservando também o histórico das provas.
+No modo `auto`, se o consolidado não for reconhecido ou omitir uma matéria já monitorada,
+recorre à consulta detalhada. Não presume que a ausência do menu geral no portal clássico
+impeça o acesso pelo menu móvel.
 
 O endereço padrão é o [SIGAA da UFBA](https://sigaa.ufba.br/sigaa/verTelaLogin.do), confirmado
 pelo endereço informado. A página pública de login foi inspecionada e usa os campos
@@ -46,11 +62,9 @@ mesmo período na UFBA. Para investigar também o atalho **Minhas Notas** do men
 python -m sigaansioso --diagnose
 ```
 
-Esse comando segue o link publicado no menu móvel e informa se o acesso foi recusado,
-se retornou HTML/PDF ou se o menu não foi encontrado. Um retorno HTML/PDF ainda precisa ser
-comparado às avaliações parciais. Com `SIGAA_TRANSPORT=browser`, verifica o menu geral do
-portal clássico usando Chromium. Não envia Telegram nem
-salva notas. Para testar a coleta por matéria, use `--dry-run`.
+Esse comando informa se o relatório consolidado foi reconhecido, recusado ou não encontrado.
+Com `SIGAA_TRANSPORT=browser`, verifica o menu geral do portal clássico usando Chromium.
+Não envia Telegram nem salva notas.
 
 ## Rodar localmente
 
@@ -76,11 +90,13 @@ O arquivo é ignorado pelo Git. Variáveis de ambiente têm prioridade sobre o T
 ```bash
 python -m sigaansioso --test-telegram  # Testa somente o Telegram
 python -m sigaansioso --diagnose       # Verifica o relatório geral do seu perfil
-python -m sigaansioso --dry-run        # Consulta por matéria, sem enviar nem salvar notas
+python -m sigaansioso --dry-run        # Consulta sem enviar nem salvar notas
 python -m sigaansioso --notify-current # Envia as notas atuais uma vez, preservando o histórico
 python -m sigaansioso --summary        # Envia resumo de todas as matérias, inclusive sem notas
 python -m sigaansioso                  # Uma verificação
 python -m sigaansioso --watch 1800     # Repete a cada 30 min, após terminar a consulta anterior
+SIGAA_GRADE_SOURCE=consolidated python -m sigaansioso --dry-run # Só o relatório direto
+SIGAA_GRADE_SOURCE=classrooms python -m sigaansioso --dry-run   # Força os detalhes por matéria
 ```
 
 Também existe o comando `sigaansioso`, equivalente a `python -m sigaansioso`.
@@ -92,6 +108,10 @@ Na primeira execução normal, cria uma referência silenciosa. Depois, manda ap
 novas ou alteradas. Para receber também as notas que já existem no primeiro uso, configure
 `notify_existing = true` em `[monitor]`, ou `MONITOR_NOTIFY_EXISTING=true` no ambiente.
 O estado de `--dry-run` é apenas simulado: ele não substitui a primeira execução normal.
+Use `grade_source = "auto"` para a alternância padrão, `"consolidated"` para só o relatório
+direto ou `"classrooms"` para sempre consultar cada matéria. `detail_interval_seconds = 21600`
+define as seis horas no modo automático. Provas e trabalhos que apareçam apenas dentro das
+matérias podem demorar até esse intervalo para gerar aviso, além de eventuais atrasos do runner.
 
 O semestre vazio escolhe o maior período **encontrado no SIGAA**, sem adivinhar o calendário
 acadêmico. Para fixá-lo, informe `semester = "2026.2"`. Isso também permite consultar turmas
@@ -128,8 +148,9 @@ Unidade 1 / Primeira prova: 8 → 9.5
    | `TELEGRAM_CHAT_ID` | Seu chat ID |
    | `SIGAA_REGISTRATION` | Matrícula, se houver seleção de vínculo |
 
-3. Opcionalmente, crie as **Variables** `SIGAA_BASE_URL`, `SIGAA_SEMESTER`, `SIGAA_TRANSPORT` e
-   `MONITOR_NOTIFY_EXISTING`. A URL padrão é `https://sigaa.ufba.br/sigaa`.
+3. Opcionalmente, crie as **Variables** `SIGAA_BASE_URL`, `SIGAA_SEMESTER`, `SIGAA_TRANSPORT`,
+   `SIGAA_GRADE_SOURCE`, `SIGAA_DETAIL_INTERVAL_SECONDS` e `MONITOR_NOTIFY_EXISTING`.
+   A URL padrão é `https://sigaa.ufba.br/sigaa`.
 4. Habilite o Actions e execute **Actions → Monitorar notas → Run workflow** na branch padrão.
    Deixe `reset_state` desmarcado no uso normal.
 
@@ -139,6 +160,8 @@ os agendamentos seguintes continuam avisando apenas as mudanças. O histórico �
 Para conferir também as matérias sem notas, marque **send_summary**. O resumo vem da coleta
 atual e entra na mesma fila persistente do Telegram; não repete automaticamente nos agendamentos.
 Se **send_summary** e **notify_current** forem marcados juntos, prevalece o resumo.
+Em **grade_source**, deixe `auto` para respeitar as seis horas, selecione `consolidated`
+para testar apenas a consulta rápida ou `classrooms` para antecipar os detalhes.
 O transporte padrão é `http`; a variável `SIGAA_TRANSPORT=browser` ativa a compatibilidade
 anterior com Chromium. O runner só instala o navegador nesse modo.
 Marque **check_general_access** para também verificar o atalho **Minhas Notas** da versão

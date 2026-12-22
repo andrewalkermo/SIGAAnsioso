@@ -22,6 +22,14 @@ on:
         description: 'Enviar resumo das matérias, incluindo as sem notas lançadas'
         type: boolean
         default: false
+      grade_source:
+        description: 'Fonte das notas: auto alterna consolidado e detalhes a cada 6 horas'
+        type: choice
+        options:
+          - auto
+          - consolidated
+          - classrooms
+        default: auto
       reset_state:
         description: 'Ignorar o estado anterior e criar uma nova referência (não recupera avisos perdidos)'
         type: boolean
@@ -121,6 +129,8 @@ jobs:
           SIGAA_REGISTRATION: ${{ secrets.SIGAA_REGISTRATION }}
           SIGAA_SEMESTER: ${{ vars.SIGAA_SEMESTER }}
           SIGAA_TRANSPORT: ${{ vars.SIGAA_TRANSPORT || 'http' }}
+          SIGAA_GRADE_SOURCE: ${{ inputs.grade_source || vars.SIGAA_GRADE_SOURCE || 'auto' }}
+          SIGAA_DETAIL_INTERVAL_SECONDS: ${{ vars.SIGAA_DETAIL_INTERVAL_SECONDS || '21600' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MONITOR_NOTIFY_EXISTING: ${{ vars.MONITOR_NOTIFY_EXISTING || 'false' }}

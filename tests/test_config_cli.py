@@ -191,3 +191,66 @@ def test_large_summary_respects_telegram_message_limit():
 def test_invalid_transport_is_reported():
     with pytest.raises(MonitorError, match="SIGAA_TRANSPORT"):
         Settings(transport="invalid").validate(sigaa=False, telegram=False)
+
+
+def test_auto_uses_fast_source_between_six_hour_detail_checks(tmp_path):
+    settings = Settings(state_file=tmp_path / "state.json")
+    with (
+        patch("sigaansioso.cli.SigaaCrawler") as crawler,
+        patch("sigaansioso.cli.TelegramNotifier"),
+        patch("sigaansioso.cli.time.time", return_value=100000) as now,
+    ):
+        crawler.return_value.collect.return_value = COLLECTED
+        crawler.return_value.last_source = ""
+        run_once(settings)
+        assert crawler.call_args.args[0].grade_source == "classrooms"
+        assert (
+            load_state(settings.state_file, account_scope(settings))["last_detailed_check"]
+            == 100000
+        )
+        now.return_value = 100000 + 1800
+        run_once(settings)
+        assert crawler.call_args.args[0].grade_source == "auto"
+        assert (
+            load_state(settings.state_file, account_scope(settings))["last_detailed_check"]
+            == 100000
+        )
+        now.return_value = 100000 + 21600
+        run_once(settings)
+        assert crawler.call_args.args[0].grade_source == "classrooms"
+
+
+def test_incomplete_consolidated_report_cannot_remove_a_monitored_course(tmp_path):
+    settings = Settings(state_file=tmp_path / "state.json", grade_source="consolidated")
+    previous, _ = prepare_state(
+        None, COLLECTED + [(Course("2", "LET102", "Inglês", "2026.2"), [])], account_scope(settings)
+    )
+    save_state(settings.state_file, previous)
+    before = settings.state_file.read_bytes()
+    with patch("sigaansioso.cli.SigaaCrawler") as crawler:
+        crawler.return_value.collect.return_value = COLLECTED
+        crawler.return_value.last_source = "consolidated"
+        with pytest.raises(MonitorError, match="omitiu disciplinas"):
+            run_once(settings)
+    assert settings.state_file.read_bytes() == before
+
+
+def test_auto_confirms_missing_consolidated_course_with_detailed_collector(tmp_path):
+    from unittest.mock import Mock
+
+    settings = Settings(state_file=tmp_path / "state.json")
+    complete = COLLECTED + [(Course("2", "LET102", "Inglês", "2026.2"), [])]
+    previous, _ = prepare_state(None, complete, account_scope(settings))
+    previous["last_detailed_check"] = 100000
+    save_state(settings.state_file, previous)
+    fast, detailed = Mock(last_source="consolidated"), Mock(last_source="classrooms")
+    fast.collect.return_value, detailed.collect.return_value = COLLECTED, complete
+    with (
+        patch("sigaansioso.cli.SigaaCrawler", side_effect=[fast, detailed]) as crawler,
+        patch("sigaansioso.cli.TelegramNotifier"),
+        patch("sigaansioso.cli.time.time", return_value=101800),
+    ):
+        run_once(settings)
+        assert crawler.call_count == 2
+        assert crawler.call_args.args[0].grade_source == "classrooms"
+    assert load_state(settings.state_file, account_scope(settings))["last_detailed_check"] == 101800

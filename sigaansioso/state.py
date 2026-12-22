@@ -2,6 +2,7 @@ import copy
 import fcntl
 import hashlib
 import json
+import math
 import os
 import tempfile
 from collections.abc import Callable, Iterator
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from .config import Settings
 from .errors import MonitorError
-from .parsing import Course, Grade
+from .parsing import Course, Grade, canonical_grade_label
 
 
 def account_scope(settings: Settings) -> str:
@@ -37,6 +38,14 @@ def _valid_state(state: object) -> bool:
     if not isinstance(state, dict):
         return False
     if state.get("version") != 1 or not isinstance(state.get("scope"), str):
+        return False
+    last_detail = state.get("last_detailed_check", 0)
+    if (
+        isinstance(last_detail, bool)
+        or not isinstance(last_detail, (int, float))
+        or not math.isfinite(last_detail)
+        or last_detail < 0
+    ):
         return False
     courses, pending = state.get("courses"), state.get("pending")
     if not isinstance(courses, dict) or not isinstance(pending, list):
@@ -123,6 +132,18 @@ def prepare_state(
         old = state["courses"].get(course.key, {}).get("grades", {})
         updated = copy.deepcopy(old)
         for grade in grades:
+            if grade.id.startswith("column:") and grade.id not in old:
+                aliases = [
+                    key
+                    for key, item in old.items()
+                    if key.startswith("column:")
+                    and canonical_grade_label(item["label"]) == canonical_grade_label(grade.label)
+                ]
+                if len(aliases) > 1:
+                    raise MonitorError("Colunas equivalentes ambíguas; histórico preservado.")
+                if aliases:
+                    old[grade.id] = old.pop(aliases[0])
+                    updated[grade.id] = updated.pop(aliases[0])
             before = old.get(grade.id, {}).get("value")
             if grade.value is not None and (grade.value != before or notify_current):
                 if previous is not None or notify_existing or notify_current:
