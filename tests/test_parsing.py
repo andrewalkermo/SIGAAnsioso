@@ -233,6 +233,23 @@ def test_ufba_numeric_result_is_a_grade_and_situation_remains_ignored():
     assert len(grades) == 6
 
 
+@pytest.mark.parametrize("situation", ["--", "MATRICULADO", "CURSANDO"])
+def test_ufba_provisional_result_is_not_a_second_published_grade(situation):
+    html = (FIXTURES / "grades.html").read_text().replace("Média Final", "Resultado")
+    html = html.replace("<td>--</td><td>4</td>", "<td>8,5</td><td>4</td>")
+    html = html.replace("MATRICULADO", situation)
+    grades = parse_grades(html, COURSE)
+    assert not any(grade.id == "column:resultado" for grade in grades)
+
+
+def test_ufba_final_zero_result_remains_a_valid_grade():
+    html = (FIXTURES / "grades.html").read_text().replace("Média Final", "Resultado")
+    html = html.replace("<td>--</td><td>4</td>", "<td>0,0</td><td>4</td>")
+    html = html.replace("MATRICULADO", "REP")
+    grade = next(g for g in parse_grades(html, COURSE) if g.id == "column:resultado")
+    assert grade.value == "0"
+
+
 def test_consolidated_current_period_lists_five_and_preserves_blank_grades():
     collected = parse_consolidated_grades((FIXTURES / "consolidated_grades.html").read_text())
     assert len(collected) == 5

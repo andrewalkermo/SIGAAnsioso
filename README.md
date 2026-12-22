@@ -16,6 +16,10 @@ O horário da última coleta detalhada fica salvo no estado entre os runners. No
 ou ao migrar um estado que ainda não tem esse horário, faz a coleta detalhada para criar a
 referência completa. Uma falha não avança esse horário. `0,0` é uma nota; campos vazios e `--`
 ainda não são. Faltas e situação não geram notificações.
+Na sala virtual, **Resultado** pode repetir uma média parcial enquanto a situação está `--`.
+Essa coluna só é considerada resultado final com situação de aprovação/reprovação; a nota
+de unidade continua sendo acompanhada normalmente. O relatório consolidado já distingue
+o resultado final vazio do cálculo parcial.
 
 Na consulta detalhada, o resumo do Portal Discente pode mostrar menos matérias que a lista de matrículas.
 O coletor abre uma sala virtual e confere o seletor **Trocar de Turma** para consultar a lista
