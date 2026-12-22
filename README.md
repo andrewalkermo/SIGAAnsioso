@@ -1,7 +1,7 @@
 # SIGAAnsioso
 
 Monitor das suas notas no SIGAA, inspirado no [AnSIAC](https://github.com/andrewalkermo/AnSIAC).
-Feito em Python 3.11+ com Playwright/Chromium, Beautiful Soup e Telegram. Roda localmente
+Feito em Python 3.11+ com Requests, Beautiful Soup e Telegram. Roda localmente
 ou nos runners do GitHub Actions, sem precisar manter o computador ligado.
 
 O monitor entra com sua conta, lista as turmas do período e consulta **Alunos → Ver Notas**
@@ -14,22 +14,34 @@ O coletor abre uma sala virtual e confere o seletor **Trocar de Turma** para con
 completa do semestre. Se um item dessa lista não puder ser identificado, interrompe a coleta
 em vez de ignorar a matéria silenciosamente.
 
+A coleta padrão usa **HTTP direto**, com uma sessão e os formulários JSF enviados pelo próprio
+SIGAA. Não baixa imagens, scripts ou estilos, nem precisa iniciar ou instalar Chromium no runner.
+As matérias são consultadas em sequência: a turma ativa pertence à sessão, portanto consultas
+simultâneas com os mesmos cookies poderiam misturar disciplinas. Cada formulário usa o estado
+da tela recém-carregada. Os logs indicam, por matéria, a resposta de ausência de notas ou a
+quantidade de campos preenchidos, além do tempo e número de requisições da coleta completa.
+
 ## Por que consultar cada matéria?
 
-O SIGAA possui um relatório em **Ensino → Consultar Minhas Notas**, mas a disponibilidade
-depende do perfil e da configuração da instituição. O relatório geral também pode não
-mostrar os detalhes de todas as avaliações parciais. A documentação da
-[UERN](https://dead.uern.br/tutorial-de-visualizacao-de-notas-no-sigaa/)
-distingue a consulta geral da consulta em turmas abertas; o
-[manual discente do IFAL](https://manual-do-discente-sigaa-ifal.readthedocs.io/pt-br/latest/m_turma.html)
-documenta a opção **Ver Notas** dentro da turma virtual.
+O mapeamento específico da UFBA no projeto
+[sigaa-ufba-api](https://github.com/caioalcarria/sigaa-ufba-api/blob/main/docs/mapeamento/turma_virtual.md)
+confirma que a rota agregada `/v1/notas` dessa integração abre cada turma e consulta **Ver Notas**.
+Ela é uma API criada pelo projeto, não um endpoint nativo de consulta única do SIGAA.
+Esse trabalho também serviu de referência para a navegação HTTP dos formulários JSF.
+Não é preciso enviar suas credenciais a uma API de terceiros: o monitor conversa com o SIGAA.
+
+Algumas instalações oferecem **Ensino → Consultar Minhas Notas**. A ausência desse menu
+em um perfil não prova que não exista outra consulta consolidada na instituição; tampouco
+garante que um relatório geral contenha todas as avaliações parciais das turmas.
 
 O endereço padrão é o [SIGAA da UFBA](https://sigaa.ufba.br/sigaa/verTelaLogin.do), confirmado
 pelo endereço informado. A página pública de login foi inspecionada e usa os campos
-`user.login` e `user.senha`. **O acesso autenticado da sua conta ainda precisa ser validado**;
-não foi presumido que a UFBA proíbe a consulta geral. Depois de configurar sua conta, execute:
+`user.login` e `user.senha`. O fluxo por turma já foi validado com cinco disciplinas de um
+mesmo período na UFBA. Para investigar o menu geral no seu perfil, instale o navegador
+de compatibilidade e execute:
 
 ```bash
+python -m playwright install chromium
 python -m sigaansioso --diagnose
 ```
 
@@ -46,12 +58,12 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.lock
 python -m pip install --no-deps .
-python -m playwright install chromium
 cp settings.example.toml settings.toml
 chmod 600 settings.toml
 ```
 
-Em Linux, se faltarem bibliotecas de sistema, execute
+Para o modo opcional `SIGAA_TRANSPORT=browser` ou `--diagnose`, instale o Chromium com
+`python -m playwright install chromium`. Em Linux, se faltarem bibliotecas de sistema, execute
 `python -m playwright install --with-deps chromium`. Em distribuições mínimas,
 o Node usado pelo Playwright também pode precisar de `libatomic1`.
 
@@ -63,6 +75,7 @@ python -m sigaansioso --test-telegram  # Testa somente o Telegram
 python -m sigaansioso --diagnose       # Verifica o relatório geral do seu perfil
 python -m sigaansioso --dry-run        # Consulta por matéria, sem enviar nem salvar notas
 python -m sigaansioso --notify-current # Envia as notas atuais uma vez, preservando o histórico
+python -m sigaansioso --summary        # Envia resumo de todas as matérias, inclusive sem notas
 python -m sigaansioso                  # Uma verificação
 python -m sigaansioso --watch 1800     # Repete a cada 30 min, após terminar a consulta anterior
 ```
@@ -112,7 +125,7 @@ Unidade 1 / Primeira prova: 8 → 9.5
    | `TELEGRAM_CHAT_ID` | Seu chat ID |
    | `SIGAA_REGISTRATION` | Matrícula, se houver seleção de vínculo |
 
-3. Opcionalmente, crie as **Variables** `SIGAA_BASE_URL`, `SIGAA_SEMESTER` e
+3. Opcionalmente, crie as **Variables** `SIGAA_BASE_URL`, `SIGAA_SEMESTER`, `SIGAA_TRANSPORT` e
    `MONITOR_NOTIFY_EXISTING`. A URL padrão é `https://sigaa.ufba.br/sigaa`.
 4. Habilite o Actions e execute **Actions → Monitorar notas → Run workflow** na branch padrão.
    Deixe `reset_state` desmarcado no uso normal.
@@ -120,6 +133,11 @@ Unidade 1 / Primeira prova: 8 → 9.5
 Para conferir o envio com uma nota que já foi publicada, marque **notify_current** em
 **Run workflow**. Essa execução envia as notas atuais do período como "Nota consultada";
 os agendamentos seguintes continuam avisando apenas as mudanças. O histórico é preservado.
+Para conferir também as matérias sem notas, marque **send_summary**. O resumo vem da coleta
+atual e entra na mesma fila persistente do Telegram; não repete automaticamente nos agendamentos.
+Se **send_summary** e **notify_current** forem marcados juntos, prevalece o resumo.
+O transporte padrão é `http`; a variável `SIGAA_TRANSPORT=browser` ativa a compatibilidade
+anterior com Chromium. O runner só instala o navegador nesse modo ou para o diagnóstico geral.
 Marque **check_general_access** para também verificar o acesso do seu perfil ao relatório
 **Ensino → Consultar Minhas Notas**, com o resultado no log da execução.
 Para investigar mudanças de layout, **debug_layout** permite salvar, em caso de falha, uma
@@ -177,8 +195,8 @@ monitor para outra máquina. Use só um monitor ativo por conta/estado para evit
   duas etapas, primeiro acesso, confirmações obrigatórias, notas por conceito ou layouts
   diferentes precisam de adaptação. O programa não tenta resolver essas etapas automaticamente.
 
-Para acompanhar a navegação localmente, defina `headless = false` no TOML ou
-`SIGAA_HEADLESS=false` no ambiente.
+Para acompanhar a navegação localmente, defina `transport = "browser"` e `headless = false`
+no TOML, ou `SIGAA_TRANSPORT=browser SIGAA_HEADLESS=false` no ambiente.
 
 ## Desenvolvimento
 
@@ -190,10 +208,12 @@ ruff format --check .
 python -m pytest -q
 ```
 
-Os testes incluem tabelas fictícias com cabeçalhos agrupados, navegação real no Chromium com
+Os testes incluem navegação HTTP com formulários JSF e estado de tela renovado, cinco matérias
+com e sem notas, bloqueio de formulários/redirecionamentos externos, tabelas fictícias com
+cabeçalhos agrupados, navegação real no Chromium com
 requisições interceptadas, login recusado, relatório geral, publicação/correção de notas,
 deduplicação, falhas do Telegram e recuperação de estado no GitHub. Não acessam contas reais.
 
 O [sigaa-api](https://github.com/GeovaneSchmitz/sigaa-api) também foi consultado para entender
 as estruturas usuais de turmas e avaliações de outras instalações do SIGAA. Os fixtures são
-sintéticos; a validação autenticada na UFBA ainda é necessária antes de depender do monitor.
+sintéticos. Mudanças de layout da instituição podem exigir ajustes nos coletores.

@@ -1,0 +1,267 @@
+import re
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import requests
+from bs4 import BeautifulSoup
+from requests.adapters import BaseAdapter
+
+from sigaansioso.config import Settings
+from sigaansioso.crawler import SigaaCrawler
+from sigaansioso.errors import MonitorError
+from sigaansioso.http_crawler import HtmlPage, HttpSigaaCrawler, jsf_action
+
+FIXTURES = Path(__file__).parent / "fixtures"
+BASE = "https://sigaa.example.test/sigaa"
+
+
+class SigaaAdapter(BaseAdapter):
+    """Servidor fictício que exige o ViewState da página atual, como o JSF real."""
+
+    def __init__(self, *, wrong_course=False):
+        self.view = 0
+        self.active = "101"
+        self.visited = []
+        self.calls = []
+        self.wrong_course = wrong_course
+
+    def page(self, html):
+        soup = BeautifulSoup(html, "html.parser")
+        for form in soup.select("form"):
+            hidden = soup.new_tag(
+                "input",
+                attrs={"name": "javax.faces.ViewState", "value": str(self.view), "type": "hidden"},
+            )
+            form.append(hidden)
+            for link in form.select("a[onclick]"):
+                number = re.search(r"enterCourse\('(\d+)'\)", link["onclick"])[1]
+                field = "idTurma" if form["id"] == "turmas" else "frontEndIdTurma"
+                value = number if field == "idTurma" else "opaque-" + number
+                link["onclick"] = (
+                    "if(typeof jsfcljs == 'function'){jsfcljs(document.getElementById('"
+                    + form["id"]
+                    + "'),{'source':'choose','"
+                    + field
+                    + "':'"
+                    + value
+                    + "'},'');}return false"
+                )
+        return str(soup)
+
+    def classroom(self):
+        code = {
+            "101": "MAT101",
+            "102": "FIS102",
+            "103": "EST103",
+            "104": "LET104",
+            "105": "CMP105",
+        }[self.active]
+        return self.page((FIXTURES / "classroom_courses.html").read_text()).replace(
+            "</body>",
+            f"""<div id="linkCodigoTurma">{code} - Turma 01</div>
+            <form id="formMenu" action="/sigaa/grades">
+            <input name="javax.faces.ViewState" value="{self.view}">
+            <a href="#" onclick="jsfcljs(document.getElementById('formMenu'),
+            {{'show':'notes'}},'_blank');return false">Ver Notas</a></form></body>""",
+        )
+
+    def send(self, request, **kwargs):
+        path = urlsplit(request.url).path
+        self.calls.append((request.method, path))
+        body = request.body or ""
+        if isinstance(body, bytes):
+            body = body.decode("ascii")
+        data = parse_qs(body, encoding="utf-8", keep_blank_values=True)
+        if request.method == "POST":
+            assert data["javax.faces.ViewState"] == [str(self.view)]
+        self.view += 1
+        if path.endswith("verTelaLogin.do"):
+            html = self.page("""<form name="loginForm" action="/sigaa/logar.do">
+                <input name="user.login"><input name="user.senha" type="password">
+                </form>""")
+        elif path.endswith("logar.do"):
+            assert data["user.login"] == ["test-user"]
+            assert data["user.senha"] == ["test-password"]
+            html = self.page((FIXTURES / "portal_courses.html").read_text())
+        elif path.endswith("course"):
+            self.active = data.get("frontEndIdTurma", data.get("idTurma"))[0].removeprefix(
+                "opaque-"
+            )
+            html = self.classroom()
+        elif path.endswith("index.jsf"):
+            html = self.classroom()
+        elif path.endswith("grades"):
+            self.visited.append(self.active)
+            if self.active == "105":
+                code = "WRONG999" if self.wrong_course else "CMP105"
+                html = f"""<div id="relatorio"><h3>{code} - SISTEMAS (2026.2)</h3>
+                <table class="tabelaRelatorio"><thead><tr><th>Nome</th><th>Unid. 1</th>
+                <th>Unid. 2</th></tr></thead><tbody><tr><td>Aluno fictício</td>
+                <td>6,3</td><td>--</td></tr></tbody></table></div>"""
+            else:
+                html = (
+                    self.classroom()
+                    + """<ul class="warning"><li>
+                Ainda não foram lançadas notas.</li></ul>"""
+                )
+        else:
+            raise AssertionError(path)
+        response = requests.Response()
+        response.status_code = 200
+        response.url = request.url
+        response.encoding = "utf-8"
+        response._content = html.encode()
+        response._content_consumed = True
+        return response
+
+    def close(self):
+        pass
+
+
+def test_http_collects_all_five_using_fresh_forms_and_reports_empty_courses(capsys):
+    settings = Settings(
+        base_url=BASE, username="test-user", password="test-password", request_delay_seconds=0
+    )
+    crawler = HttpSigaaCrawler(settings)
+    adapter = SigaaAdapter()
+    crawler.session.mount("https://", adapter)
+    result = crawler.collect()
+    assert len(result) == 5
+    assert adapter.visited == ["101", "102", "103", "104", "105"]
+    assert [c.id for c, _ in result] == [
+        "code:MAT101",
+        "code:FIS102",
+        "code:EST103",
+        "code:LET104",
+        "code:CMP105",
+    ]
+    assert all(grades == [] for _, grades in result[:4])
+    assert [g.value for g in result[4][1]] == ["6.3", None]
+    log = capsys.readouterr().out
+    assert log.count("ainda não foram lançadas notas") == 4
+    assert "1 campo(s) preenchido(s) de 2" in log
+    assert "test-password" not in log and "6.3" not in log
+    assert not any(path.endswith("turmas.jsf") for _, path in adapter.calls)
+
+
+def test_http_rejects_report_for_a_different_course():
+    crawler = HttpSigaaCrawler(
+        Settings(
+            base_url=BASE, request_delay_seconds=0, username="test-user", password="test-password"
+        )
+    )
+    crawler.session.mount("https://", SigaaAdapter(wrong_course=True))
+    with pytest.raises(MonitorError, match="não corresponde"):
+        crawler.collect()
+
+
+@pytest.mark.parametrize("target", ["http://sigaa.example.test/login", "https://other.test/login"])
+def test_http_refuses_external_form_before_sending_credentials(target, monkeypatch):
+    crawler = HttpSigaaCrawler(Settings(base_url=BASE))
+    page = HtmlPage(BASE, f'<form action="{target}"></form>')
+    monkeypatch.setattr(crawler.session, "request", lambda *a, **kw: pytest.fail("sent"))
+    with pytest.raises(MonitorError, match="fora do portal"):
+        crawler._submit(page, page.soup.form, {"password": "secret"})
+
+
+def test_http_refuses_external_redirect_before_following_it(monkeypatch):
+    crawler = HttpSigaaCrawler(Settings(base_url=BASE))
+    calls = []
+
+    def redirect(*args, **kwargs):
+        calls.append(args)
+        response = requests.Response()
+        response.status_code = 307
+        response.headers["Location"] = "https://other.test/login"
+        response._content = b""
+        response._content_consumed = True
+        return response
+
+    monkeypatch.setattr(crawler.session, "request", redirect)
+    with pytest.raises(MonitorError, match="fora do portal"):
+        crawler._request("POST", BASE, "secret=value")
+    assert len(calls) == 1
+
+
+def test_http_never_retries_password_post_and_redacts_network_exception(monkeypatch):
+    calls = []
+
+    def unavailable(self, method, *args, **kwargs):
+        calls.append(method)
+        if method == "GET":
+            return HtmlPage(BASE, '<form name="loginForm"><input name="user.senha"></form>')
+        raise requests.Timeout("private-password private-token")
+
+    monkeypatch.setattr(HttpSigaaCrawler, "_request", unavailable)
+    with pytest.raises(MonitorError) as error:
+        HttpSigaaCrawler(Settings(base_url=BASE)).collect()
+    assert "private" not in str(error.value)
+    assert calls == ["GET", "POST"]
+
+
+def test_jsf_does_not_evaluate_nonliteral_parameters():
+    soup = BeautifulSoup(
+        """<form id="f"></form><a onclick="
+        jsfcljs(document.getElementById('f'),{'id':evil()},'')">Ir</a>""",
+        "html.parser",
+    )
+    with pytest.raises(MonitorError):
+        jsf_action(soup, soup.a)
+
+
+def test_http_is_default_transport(monkeypatch):
+    monkeypatch.setattr(HttpSigaaCrawler, "collect", lambda self: ["http"])
+    assert SigaaCrawler(Settings()).collect() == ["http"]
+
+
+def test_http_form_respects_page_encoding_and_hidden_state(monkeypatch):
+    crawler = HttpSigaaCrawler(Settings(base_url=BASE))
+    page = HtmlPage(
+        BASE,
+        """<form action="/sigaa/course">
+        <input name="javax.faces.ViewState" value="current-state">
+        <input name="ignored" value="secret" disabled>
+        <input name="unchecked" type="checkbox">
+        <input name="button" type="submit" value="other-action">
+        <input name="search" value="Ciência">
+        </form>""",
+        encoding="iso-8859-1",
+    )
+    sent = []
+    monkeypatch.setattr(crawler, "_request", lambda *args: sent.append(args))
+    crawler._submit(page, page.soup.form, {"action": "read"})
+    data = parse_qs(sent[0][2], encoding="iso-8859-1")
+    assert data == {
+        "javax.faces.ViewState": ["current-state"],
+        "search": ["Ciência"],
+        "action": ["read"],
+    }
+    assert "Ci%EAncia" in sent[0][2]
+
+
+def test_http_public_get_only_retries_once(monkeypatch):
+    crawler = HttpSigaaCrawler(Settings(base_url=BASE, request_delay_seconds=0))
+    calls = []
+
+    def unavailable(*args, **kwargs):
+        calls.append(args)
+        raise requests.Timeout("private-url")
+
+    monkeypatch.setattr(crawler, "_request", unavailable)
+    with pytest.raises(requests.Timeout):
+        crawler._get("/verTelaLogin.do")
+    assert len(calls) == 2
+
+
+def test_http_stops_when_login_is_refused(monkeypatch):
+    crawler = HttpSigaaCrawler(Settings(base_url=BASE))
+    page = HtmlPage(
+        BASE,
+        """<form name="loginForm">
+        <input name="user.senha" type="password"></form>""",
+    )
+    monkeypatch.setattr(crawler, "_get", lambda path: page)
+    monkeypatch.setattr(crawler, "_submit", lambda *args: page)
+    with pytest.raises(MonitorError, match="Login recusado"):
+        crawler.collect()

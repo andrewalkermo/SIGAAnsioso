@@ -10,6 +10,8 @@ registration = ""
 timeout_seconds = 45
 request_delay_seconds = 2
 headless = true
+# http: requisições diretas; browser: compatibilidade com Playwright/Chromium.
+transport = "http"
 
 [telegram]
 bot_token = ""

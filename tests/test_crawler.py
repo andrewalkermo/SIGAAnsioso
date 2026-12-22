@@ -26,7 +26,7 @@ def test_navigation_failure_reports_stage_without_raw_credentials():
         ),
     ):
         with pytest.raises(MonitorError) as error:
-            SigaaCrawler(Settings()).collect()
+            SigaaCrawler(Settings(transport="browser")).collect()
     assert "inicialização do navegador" in str(error.value)
     assert "ERR_CONNECTION_TIMED_OUT" in str(error.value)
     assert "private-" not in str(error.value)

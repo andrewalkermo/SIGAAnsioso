@@ -18,12 +18,15 @@ class Settings:
     timeout_seconds: float = 45
     request_delay_seconds: float = 2
     headless: bool = True
+    transport: str = "http"
     bot_token: str = field(default="", repr=False)
     chat_id: str = field(default="", repr=False)
     state_file: Path = Path("data/state.json")
     notify_existing: bool = False
 
     def validate(self, *, sigaa: bool = True, telegram: bool = True) -> None:
+        if self.transport not in {"http", "browser"}:
+            raise MonitorError("SIGAA_TRANSPORT deve ser http ou browser.")
         try:
             url = urlsplit(self.base_url)
             _ = url.port
@@ -77,6 +80,7 @@ def load_settings(path: Path) -> Settings:
                 "timeout_seconds": float,
                 "request_delay_seconds": float,
                 "headless": _boolean,
+                "transport": str,
             },
             "telegram": {"bot_token": str, "chat_id": str},
             "monitor": {"state_file": Path, "notify_existing": _boolean},

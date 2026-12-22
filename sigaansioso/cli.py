@@ -6,6 +6,7 @@ from pathlib import Path
 from .config import Settings, load_settings
 from .crawler import SigaaCrawler
 from .errors import MonitorError
+from .parsing import Course, Grade
 from .state import (
     account_scope,
     deliver_pending,
@@ -17,7 +18,34 @@ from .state import (
 from .telegram import TelegramNotifier
 
 
-def run_once(settings: Settings, *, dry_run: bool = False, notify_current: bool = False) -> None:
+def summary_messages(collected: list[tuple[Course, list[Grade]]]) -> list[str]:
+    heading = f"Resumo da consulta ao SIGAA — {len(collected)} matéria(s)\n"
+    messages, message = [], heading
+    for course, grades in collected:
+        published = [grade for grade in grades if grade.value is not None]
+        detail = (
+            "\n".join(f"{grade.label[:200]}: {grade.value}" for grade in published)
+            if published
+            else "Sem notas lançadas nesta consulta."
+        )
+        block = f"\n{course.code[:100]} — {course.name[:300]} ({course.semester})\n{detail}\n"
+        # Divide também relatórios com muitas avaliações, sem truncar notas.
+        for line in block.splitlines(keepends=True):
+            if len(message) + len(line) > 3900:
+                messages.append(message.rstrip())
+                message = heading
+            message += line
+    messages.append(message.rstrip())
+    return messages
+
+
+def run_once(
+    settings: Settings,
+    *,
+    dry_run: bool = False,
+    notify_current: bool = False,
+    send_summary: bool = False,
+) -> None:
     with state_lock(settings.state_file):
         scope = account_scope(settings)
         previous = load_state(settings.state_file, scope)
@@ -40,6 +68,8 @@ def run_once(settings: Settings, *, dry_run: bool = False, notify_current: bool 
                 f"{len(state['pending'])} mensagem(ns) na fila projetada. Estado preservado."
             )
             return
+        if send_summary:
+            state["pending"].extend(summary_messages(collected))
         save_state(settings.state_file, state)
         sent += deliver_pending(state, settings.state_file, notifier.send)
         if previous is None:
@@ -57,6 +87,11 @@ def main(argv: list[str] | None = None) -> int:
         "--notify-current",
         action="store_true",
         help="Envia uma vez as notas atuais do período, preservando o histórico.",
+    )
+    mode.add_argument(
+        "--summary",
+        action="store_true",
+        help="Envia um resumo das matérias consultadas, inclusive as sem notas.",
     )
     mode.add_argument(
         "--diagnose",
@@ -85,7 +120,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         while True:
             try:
-                run_once(settings, dry_run=args.dry_run, notify_current=args.notify_current)
+                run_once(
+                    settings,
+                    dry_run=args.dry_run,
+                    notify_current=args.notify_current,
+                    send_summary=args.summary,
+                )
             except (MonitorError, OSError) as error:
                 if args.watch is None:
                     raise

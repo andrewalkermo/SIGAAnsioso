@@ -49,6 +49,10 @@ class SigaaCrawler:
         print(f"SIGAA: {stage}.", flush=True)
 
     def collect(self) -> list[tuple[Course, list[Grade]]]:
+        if self.settings.transport == "http":
+            from .http_crawler import HttpSigaaCrawler
+
+            return HttpSigaaCrawler(self.settings).collect()
         with self._session() as page:
             self._login(page)
             return self._collect(page)

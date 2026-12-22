@@ -18,6 +18,10 @@ on:
         description: 'Enviar uma vez as notas atuais do período, preservando o histórico'
         type: boolean
         default: false
+      send_summary:
+        description: 'Enviar resumo das matérias, incluindo as sem notas lançadas'
+        type: boolean
+        default: false
       reset_state:
         description: 'Ignorar o estado anterior e criar uma nova referência (não recupera avisos perdidos)'
         type: boolean
@@ -95,7 +99,9 @@ jobs:
         run: |
           python -m pip install -r requirements.lock
           python -m pip install --no-deps .
-          python -m playwright install --with-deps chromium
+      - name: Instalar navegador para compatibilidade ou diagnóstico
+        if: vars.SIGAA_TRANSPORT == 'browser' || inputs.check_general_access
+        run: python -m playwright install --with-deps chromium
       - name: Restaurar estado anterior
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -114,13 +120,17 @@ jobs:
           SIGAA_PASSWORD: ${{ secrets.SIGAA_PASSWORD }}
           SIGAA_REGISTRATION: ${{ secrets.SIGAA_REGISTRATION }}
           SIGAA_SEMESTER: ${{ vars.SIGAA_SEMESTER }}
+          SIGAA_TRANSPORT: ${{ vars.SIGAA_TRANSPORT || 'http' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MONITOR_NOTIFY_EXISTING: ${{ vars.MONITOR_NOTIFY_EXISTING || 'false' }}
           NOTIFY_CURRENT: ${{ inputs.notify_current || false }}
+          SEND_SUMMARY: ${{ inputs.send_summary || false }}
           MONITOR_DEBUG_LAYOUT: ${{ inputs.debug_layout || false }}
         run: |
-          if [ "$NOTIFY_CURRENT" = "true" ]; then
+          if [ "$SEND_SUMMARY" = "true" ]; then
+            python -m sigaansioso --summary
+          elif [ "$NOTIFY_CURRENT" = "true" ]; then
             python -m sigaansioso --notify-current
           else
             python -m sigaansioso
