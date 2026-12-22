@@ -165,6 +165,42 @@ def test_pending_summary_is_discarded_without_notifying_even_if_sigaa_is_offline
     assert load_state(settings.state_file, account_scope(settings))["pending"] == []
 
 
+def test_github_logs_hide_academic_output_even_on_success(monkeypatch, capsys):
+    settings = Settings(username="test", password="test", bot_token="test", chat_id="test")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with (
+        patch("sigaansioso.cli.load_settings", return_value=settings),
+        patch("sigaansioso.cli.run_once", side_effect=lambda *a, **kw: print("PRIVATE_MAT: 8.73")),
+    ):
+        assert main([]) == 0
+    output = capsys.readouterr()
+    assert "PRIVATE_MAT" not in output.out and "8.73" not in output.out
+    assert "Verificação concluída" in output.out
+
+
+@pytest.mark.parametrize("error", [MonitorError("PRIVATE_MAT: 8.73"), RuntimeError("PRIVATE_MAT")])
+def test_github_failure_details_are_encrypted_and_not_printed(tmp_path, monkeypatch, capsys, error):
+    from cryptography.fernet import Fernet
+
+    from sigaansioso.protected_state import unseal
+
+    settings = Settings(username="test", password="test", bot_token="test", chat_id="test")
+    key = Fernet.generate_key().decode()
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("MONITOR_STATE_KEY", key)
+    monkeypatch.chdir(tmp_path)
+    with (
+        patch("sigaansioso.cli.load_settings", return_value=settings),
+        patch("sigaansioso.cli.run_once", side_effect=error),
+    ):
+        assert main([]) == 1
+    output = capsys.readouterr()
+    assert "PRIVATE_MAT" not in output.out + output.err
+    token = (tmp_path / "diagnostics/monitor.enc").read_bytes()
+    assert b"PRIVATE_MAT" not in token
+    assert b"PRIVATE_MAT" in unseal(token, key, purpose="diagnostics")
+
+
 def test_invalid_transport_is_reported():
     with pytest.raises(MonitorError, match="SIGAA_TRANSPORT"):
         Settings(transport="invalid").validate(sigaa=False, telegram=False)

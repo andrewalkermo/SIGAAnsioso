@@ -19,6 +19,7 @@ flowchart LR
 | `crawler.py` | Seleção de transporte e compatibilidade com Playwright |
 | `parsing.py` | Identificação de período, disciplinas, avaliações e valores |
 | `state.py` | Comparação, migração de identidades, escrita atômica e fila |
+| `protected_state.py` | Criptografia autenticada de estado e diagnóstico com Fernet |
 | `telegram.py` | Entrega e erros redigidos, sem expor tokens |
 | `cli.py` | Consulta única, simulação, diagnóstico e repetição |
 | `scripts/github_state.py` | Recuperação do estado privado no Actions |
@@ -50,6 +51,12 @@ No modo automático, a indisponibilidade de um relatório reconhecível pode lev
 A primeira referência é silenciosa. Avisos de mudanças entram na fila antes do envio;
 cada confirmação é salva individualmente. A fila pode ser entregue mesmo se o SIGAA estiver
 indisponível. Resumos e mensagens de rotina de versões antigas são removidos.
+
+No Actions, apenas `state.enc` é persistido. A chave `MONITOR_STATE_KEY` fica nos Secrets;
+o conteúdo é autenticado e decriptado somente no runner. A produção recusa artefatos sem
+criptografia e não volta a um estado antigo se a autenticação falhar. Os logs acadêmicos
+são suprimidos; em caso de erro, um diagnóstico criptografado separado pode ser preservado.
+Não há criptografia própria: são usadas as operações Fernet da biblioteca `cryptography`.
 
 O Telegram não oferece idempotência para `sendMessage`. Se aceitar um aviso e a resposta se
 perder, ou o runner parar antes de persistir a confirmação, esse aviso pode ser repetido.

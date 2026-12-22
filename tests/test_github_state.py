@@ -5,8 +5,10 @@ from unittest.mock import Mock
 
 import pytest
 import requests
+from cryptography.fernet import Fernet
 
 from scripts.github_state import RestoreError, restore
+from sigaansioso.protected_state import seal
 
 
 def response(data=None, content=b""):
@@ -185,3 +187,80 @@ def test_another_repository_id_cannot_supply_state_even_if_name_matches(tmp_path
         response({"workflow_runs": []}),
     ]
     assert not restore(session, "owner/repo", "main", tmp_path / "state.json", repository_id=456)
+
+
+def encrypted_archive(content, key):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("state.enc", seal(json.dumps(content).encode(), key))
+    return buffer.getvalue()
+
+
+def test_encrypted_state_is_authenticated_before_being_restored(tmp_path):
+    key = Fernet.generate_key().decode()
+    state = {"version": 1, "scope": "test", "courses": {}, "pending": []}
+    session = Mock()
+    session.get.side_effect = [
+        response({"artifacts": [artifact()]}),
+        response(run()),
+        response(content=encrypted_archive(state, key)),
+    ]
+    path = tmp_path / "state.json"
+    assert restore(session, "owner/repo", "main", path, encryption_key=key)
+    assert json.loads(path.read_text()) == state
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_plaintext_artifact_is_refused_in_encrypted_mode(tmp_path):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("state.json", '{"version":1}')
+    session = Mock()
+    session.get.side_effect = [
+        response({"artifacts": [artifact()]}),
+        response(run()),
+        response(content=buffer.getvalue()),
+    ]
+    path = tmp_path / "state.json"
+    path.write_text("preserved")
+    with pytest.raises(RestoreError, match="sem criptografia"):
+        restore(session, "owner/repo", "main", path, encryption_key=Fernet.generate_key().decode())
+    assert path.read_text() == "preserved"
+
+
+def test_invalid_encrypted_artifact_does_not_fall_back_to_an_old_bootstrap(tmp_path):
+    key = Fernet.generate_key().decode()
+    session = Mock()
+    session.get.side_effect = [
+        response({"artifacts": [artifact()]}),
+        response(run()),
+        response(content=encrypted_archive({"version": 1}, Fernet.generate_key().decode())),
+    ]
+    with pytest.raises(RestoreError, match="autenticar"):
+        restore(
+            session,
+            "owner/repo",
+            "main",
+            tmp_path / "state.json",
+            encryption_key=key,
+            bootstrap=seal(b'{"version":1}', key).decode(),
+        )
+    assert not (tmp_path / "state.json").exists()
+
+
+def test_encrypted_bootstrap_preserves_existing_reference_on_migration(tmp_path):
+    key = Fernet.generate_key().decode()
+    state = {"version": 1, "scope": "existing", "courses": {}, "pending": []}
+    session = Mock()
+    session.get.return_value = response({"artifacts": []})
+    destination = tmp_path / "state.json"
+    assert restore(
+        session,
+        "owner/repo",
+        "main",
+        destination,
+        encryption_key=key,
+        bootstrap=seal(json.dumps(state).encode(), key).decode(),
+    )
+    assert json.loads(destination.read_text()) == state
+    assert session.get.call_count == 1

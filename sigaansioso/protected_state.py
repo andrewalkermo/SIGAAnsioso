@@ -20,6 +20,10 @@ def _cipher(key: str) -> Fernet:
         raise MonitorError("MONITOR_STATE_KEY ausente ou inválida.") from None
 
 
+def validate_key(key: str) -> None:
+    _cipher(key)
+
+
 def seal(content: bytes, key: str, *, purpose: str = "state") -> bytes:
     if len(content) > MAX_PLAINTEXT:
         raise MonitorError("Conteúdo excede o limite de persistência criptografada.")
@@ -61,11 +65,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("operation", choices=["encrypt", "decrypt"])
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--purpose", choices=["state", "diagnostics"], default="state")
     args = parser.parse_args(argv)
     try:
         key = os.environ.get("MONITOR_STATE_KEY", "")
         operation = seal if args.operation == "encrypt" else unseal
-        content = operation(args.input.read_bytes(), key)
+        content = operation(args.input.read_bytes(), key, purpose=args.purpose)
         write_private(args.output, content)
         print(
             "Estado protegido." if args.operation == "encrypt" else "Backup recuperado localmente."

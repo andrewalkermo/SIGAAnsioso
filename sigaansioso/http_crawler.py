@@ -122,7 +122,7 @@ class HttpSigaaCrawler:
                 url,
                 data=data,
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
-                timeout=self.settings.timeout_seconds,
+                timeout=(min(8, self.settings.timeout_seconds), self.settings.timeout_seconds),
                 allow_redirects=False,
                 stream=True,
             ) as response:

@@ -1,6 +1,9 @@
 import argparse
+import io
+import os
 import sys
 import time
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 
@@ -16,6 +19,44 @@ from .state import (
     state_lock,
 )
 from .telegram import TelegramNotifier
+
+
+def _public_runner() -> bool:
+    return os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+
+
+def _error_message(error: Exception) -> str:
+    if not _public_runner():
+        return str(error) if isinstance(error, MonitorError) else "Falha de arquivo local."
+    for category in ("ConnectTimeout", "ReadTimeout", "SSLError", "ConnectionError"):
+        if f"({category})" in str(error):
+            return f"Falha de conexão com o SIGAA ({category}); referência preservada."
+    return "Falha na consulta ou entrega; consulte o diagnóstico criptografado."
+
+
+@contextmanager
+def _private_output():
+    if not _public_runner():
+        yield
+        return
+    captured = io.StringIO()
+    try:
+        with redirect_stdout(captured), redirect_stderr(captured):
+            yield
+    except Exception as error:
+        key = os.environ.get("MONITOR_STATE_KEY", "")
+        if key:
+            from .protected_state import seal, write_private
+
+            details = captured.getvalue() + f"\n{type(error).__name__}: {error}\n"
+            try:
+                write_private(
+                    Path("diagnostics/monitor.enc"),
+                    seal(details.encode(), key, purpose="diagnostics"),
+                )
+            except (MonitorError, OSError):
+                pass
+        raise
 
 
 def run_once(settings: Settings, *, dry_run: bool = False) -> None:
@@ -93,24 +134,27 @@ def main(argv: list[str] | None = None) -> int:
             telegram=not (args.dry_run or args.diagnose),
         )
         if args.diagnose:
-            print(SigaaCrawler(settings).diagnose())
-            print("O monitor consulta as avaliações em cada turma: Alunos → Ver Notas.")
+            with _private_output():
+                print(SigaaCrawler(settings).diagnose())
+            if _public_runner():
+                print("Diagnóstico concluído; dados acadêmicos omitidos do log público.")
             return 0
         while True:
             try:
-                run_once(settings, dry_run=args.dry_run)
+                with _private_output():
+                    run_once(settings, dry_run=args.dry_run)
+                if _public_runner():
+                    print("Verificação concluída; dados acadêmicos protegidos.")
             except (MonitorError, OSError) as error:
                 if args.watch is None:
                     raise
-                message = (
-                    str(error) if isinstance(error, MonitorError) else "Falha de arquivo local."
-                )
+                message = _error_message(error)
                 print(f"Erro: {message}", file=sys.stderr, flush=True)
             if args.watch is None:
                 return 0
             time.sleep(args.watch)
     except MonitorError as error:
-        print(f"Erro: {error}", file=sys.stderr)
+        print(f"Erro: {_error_message(error)}", file=sys.stderr)
         return 1
     except OSError:
         print(
@@ -120,3 +164,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    except Exception as error:
+        if not _public_runner():
+            raise
+        print(f"Erro: {_error_message(error)}", file=sys.stderr)
+        return 1

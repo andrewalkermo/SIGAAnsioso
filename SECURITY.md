@@ -8,9 +8,11 @@ Mantenha `settings.toml`, `.env`, `data/` e `diagnostics/` fora do Git. O monito
 diretamente com o SIGAA e o Telegram. Não resolve CAPTCHA, autenticação em duas etapas
 ou confirmações obrigatórias.
 
-No Actions, use uma cópia privada. Estado e diagnósticos são dados acadêmicos pessoais,
-mesmo sem senha. O código público não executa o coletor com credenciais. Pull requests
-executam somente testes com dados fictícios.
+No Actions, o estado e os diagnósticos são criptografados antes do upload, inclusive em
+repositórios públicos. Guarde `MONITOR_STATE_KEY` nos Secrets e em um backup seguro; nunca
+publique essa chave. Arquivos `state.json` e logs acadêmicos não devem ser enviados como artefatos.
+Os logs normais do runner omitem dados acadêmicos. Pull requests executam somente testes
+com dados fictícios, sem acesso aos Secrets.
 
 Se um segredo for publicado, revogue-o no serviço correspondente e substitua-o nos Secrets.
 Apagar um arquivo do último commit não remove o segredo do histórico.

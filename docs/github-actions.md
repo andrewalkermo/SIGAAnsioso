@@ -1,10 +1,10 @@
 # GitHub Actions
 
-## Criar sua execução privada
+## Configurar no mesmo repositório
 
-O repositório público distribui o código. Use **Use this template → Create a new repository**
-e escolha **Private** para manter notas, logs e Secrets privados. Uma cópia pública
-executa o CI, mas o job do monitor fica desativado.
+Use **Use this template → Create a new repository** ou sua cópia existente, pública ou privada.
+Não é necessário manter outro repositório para esconder as notas: o estado persistente e a
+fila são criptografados, e os logs públicos não exibem notas nem disciplinas.
 
 Em **Settings → Secrets and variables → Actions**, cadastre:
 
@@ -13,64 +13,80 @@ Em **Settings → Secrets and variables → Actions**, cadastre:
 | `SIGAA_USERNAME` | Login do SIGAA |
 | `SIGAA_PASSWORD` | Senha do SIGAA |
 | `TELEGRAM_BOT_TOKEN` | Token do bot |
-| `TELEGRAM_CHAT_ID` | Chat que receberá as mudanças |
+| `TELEGRAM_CHAT_ID` | Chat que receberá somente mudanças |
+| `MONITOR_STATE_KEY` | Chave Fernet gerada conforme o [guia de configuração](configuracao.md) |
 | `SIGAA_REGISTRATION` | Opcional: matrícula para selecionar um vínculo |
 
-Em **Variables**, são opcionais `SIGAA_BASE_URL`, `SIGAA_SEMESTER`, `SIGAA_TRANSPORT`,
-`SIGAA_GRADE_SOURCE` e `SIGAA_DETAIL_INTERVAL_SECONDS`. Os padrões são UFBA, período mais
-recente encontrado, HTTP, modo automático e 6 horas entre verificações detalhadas.
+As Variables opcionais são `SIGAA_BASE_URL`, `SIGAA_SEMESTER`, `SIGAA_TRANSPORT`,
+`SIGAA_GRADE_SOURCE`, `SIGAA_DETAIL_INTERVAL_SECONDS` e `MONITOR_RUNNER`.
+Os padrões são UFBA, período mais recente, HTTP, modo automático, 6 horas entre verificações
+detalhadas e runner `ubuntu-24.04-arm`.
 
-Execute **Actions → Monitorar notas → Run workflow** na branch padrão. Com `grade_source=auto`,
-o programa respeita o intervalo salvo. Sem os quatro Secrets obrigatórios, informa
-o que falta no log e não tenta autenticar. Configuração e primeiro uso são silenciosos no Telegram.
+Execute **Actions → Monitorar notas → Run workflow** na branch padrão, com `grade_source=auto`.
+Sem os cinco Secrets obrigatórios, o workflow informa o que falta e não tenta autenticar.
+O primeiro uso salva a referência silenciosamente; depois, somente notas novas/alteradas
+geram mensagem. Configuração, falhas e consultas sem mudanças não enviam Telegram.
 
-## Agendamento e verificações manuais
+## Agendamento e conectividade
 
-O cron `17,47 * * * *` roda a cada 30 minutos, em UTC. O GitHub pode atrasar ou descartar
-agendamentos durante períodos de carga; não há garantia de entrega no minuto exato.
+O cron `17,47 * * * *` agenda uma consulta a cada 30 minutos, em UTC. O GitHub pode atrasar
+ou descartar agendamentos em períodos de carga.
 [Documentação dos agendamentos](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 
-Opções manuais:
+Nos testes de conectividade da integração, o runner Linux x64 padrão apresentou timeout na
+conexão com o SIGAA; Linux ARM e macOS responderam às duas requisições de teste. Por isso,
+o monitor usa ARM. Para repetir o diagnóstico sem credenciais, execute o workflow
+**Diagnosticar conexão pública**. Ele acessa somente a página pública de login, nunca consulta
+notas e não envia Telegram. `MONITOR_RUNNER` permite selecionar outro runner Unix compatível.
+
+O timeout de conexão HTTP é limitado a 8 segundos, ou ao timeout configurado se ele for menor.
+O timeout de leitura continua sendo configurável. Apenas GET tem uma segunda tentativa;
+um formulário com senha ou uma entrega ao Telegram não é repetido automaticamente.
+
+Opções manuais do monitor:
 
 - `grade_source`: `auto`, `consolidated` ou `classrooms`.
-- `check_general_access`: verifica o relatório geral e registra o resultado no log.
-- `debug_layout`: permite diagnóstico privado temporário; pode conter dados acadêmicos visíveis.
-- `reset_state`: ignora o histórico e cria outra referência silenciosa. Use apenas em recuperação consciente.
+- `reset_state`: cria outra referência silenciosa; use apenas em recuperação consciente.
 
-Nenhuma opção envia resumo, teste ou força o reenvio de notas existentes. Na execução manual,
-a escolha de `grade_source` prevalece sobre a Variable; no agendamento, vale a Variable configurada.
+Nenhuma opção envia resumo ou força o reenvio de notas existentes. Na execução manual, a
+escolha de `grade_source` prevalece sobre a Variable; no cron, vale a Variable configurada.
+Para diagnóstico acadêmico detalhado, use `--diagnose` localmente.
 
-## Persistência e recuperação
+## Estado e recuperação
 
-Cada runner restaura o artefato `sigaansioso-state` mais recente deste workflow na branch
-padrão. A busca pagina os resultados e compara a **data de criação**, incluindo estados de
-execuções que falharam após persistir uma fila. Ordem e IDs da API não indicam necessariamente
-qual arquivo é o mais novo. O log identifica a execução restaurada.
-No runner, a origem é conferida pelo ID imutável do repositório, preservando a restauração
-quando o repositório é renomeado, sem aceitar artefatos de outro repositório.
+O artefato `sigaansioso-state` contém apenas **`state.enc`**, criptografado e autenticado com
+Fernet da biblioteca `cryptography`. O runner recupera `state.json` temporariamente, consulta
+e protege novamente o estado antes do upload. Nenhum `state.json` é publicado.
 
-O estado é salvo como artefato por até 90 dias, sujeito à política do repositório. A fila
-também é preservada em falhas de entrega. Diagnósticos solicitados ficam por um dia.
-Não há commit de notas nem branch de estado. O token do workflow tem apenas leitura.
+A busca considera este workflow, o ID imutável do repositório e a branch padrão. Pagina os
+artefatos e escolhe pela **data de criação**, incluindo filas preservadas em execuções com
+falha. IDs e ordem da API não são tratados como indicação de qual estado é o mais novo.
 
-Se a restauração falhar, a coleta não começa para evitar perder a referência. Restaure
-um backup do último `state.json`. Se não for possível, `reset_state=true` inicia outra
-referência, mas não recupera avisos de mudanças ocorridas durante a perda do histórico.
+Estado e fila são retidos por até 90 dias, sujeitos à política do repositório. Em falha,
+`sigaansioso-diagnostics` pode conter somente `monitor.enc`, também criptografado, por um dia.
+Os logs comuns informam apenas sucesso/falha, sem dados acadêmicos. O CI não recebe Secrets.
 
-Para mover a execução para sua máquina, baixe o artefato e mantenha o mesmo SIGAA, login e
-matrícula. Desative um dos agendamentos antes de ativar o outro. Ao renomear um repositório,
-preserve Secrets e artefatos e confira a restauração antes de retomar o agendamento.
-
-## Atualizar uma cópia privada
-
-Guarde um backup do estado. Em um clone da cópia privada, adicione o código público como
-remoto adicional e revise as alterações antes de aplicar uma atualização:
+Para recuperar um backup em sua máquina, disponibilize `MONITOR_STATE_KEY` no ambiente sem
+registrá-la no histórico do shell e execute:
 
 ```bash
-git remote add upstream https://github.com/andrewalkermo/SIGAAnsioso.git
-git fetch upstream main
+python -m sigaansioso.protected_state decrypt --input state.enc --output data/state.json
+# Para um diagnóstico de falha:
+python -m sigaansioso.protected_state decrypt --input monitor.enc --output monitor.log --purpose diagnostics
 ```
 
-Uma cópia criada por template começa com histórico próprio. Aplique os arquivos/commits
-revisados no seu histórico sem sobrescrever Secrets, estado ou alterações locais.
-Não publique sua cópia privada nem envie artefatos para o repositório público.
+Guarde a chave junto ao seu backup seguro. Não a troque sem antes recuperar o estado com a
+chave anterior e protegê-lo novamente. Chave incorreta, arquivo adulterado, falta de estado
+após execução anterior ou artefato sem criptografia interrompem a restauração; não criam
+silenciosamente uma referência vazia.
+
+`reset_state=true` descarta a referência anterior e não recupera avisos de mudanças durante
+a perda do histórico. Na migração de uma instalação existente, a referência precisa ser
+importada antes da primeira coleta; não redefina o estado apenas para transferir o monitor.
+
+## Atualizar
+
+Mantenha um backup do estado e da chave. Atualize o código, preserve os Secrets e confira
+a restauração na próxima execução. Uma cópia criada por template tem histórico próprio:
+revise os arquivos/commits antes de aplicá-los. Não envie `settings.toml`, `.env`, chaves,
+`state.json` ou diagnósticos decriptados ao Git.

@@ -13,6 +13,9 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from sigaansioso.errors import MonitorError
+from sigaansioso.protected_state import unseal, validate_key, write_private
+
 ARTIFACT_NAME = "sigaansioso-state"
 WORKFLOW_PATH = ".github/workflows/monitor.yml"
 
@@ -28,6 +31,8 @@ def restore(
     destination: Path,
     *,
     repository_id: int | None = None,
+    encryption_key: str | None = None,
+    bootstrap: str = "",
 ) -> bool:
     api = f"https://api.github.com/repos/{repository}"
     artifacts = []
@@ -81,19 +86,38 @@ def restore(
         response.raise_for_status()
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             # Lê somente o arquivo esperado, sem extrair caminhos do ZIP.
-            info = archive.getinfo("state.json")
-            if info.file_size > 10 * 1024 * 1024:
+            filename = "state.enc" if encryption_key is not None else "state.json"
+            if filename not in archive.namelist():
+                raise RestoreError("Estado sem criptografia recusado ou arquivo esperado ausente.")
+            info = archive.getinfo(filename)
+            if info.file_size > 16 * 1024 * 1024:
                 raise RestoreError("Arquivo de estado maior que o esperado.")
             content = archive.read(info)
+        if encryption_key is not None:
+            try:
+                content = unseal(content, encryption_key)
+            except MonitorError:
+                raise RestoreError("Não foi possível autenticar o estado criptografado.") from None
         state = json.loads(content)
         if not isinstance(state, dict) or state.get("version") != 1:
             raise RestoreError("O artefato contém um estado inválido.")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(content)
-        destination.chmod(0o600)
+        write_private(destination, content)
         print(
             f"Estado anterior restaurado: execução {run['id']}, criado em {artifact['created_at']}."
         )
+        return True
+    if bootstrap:
+        if encryption_key is None:
+            raise RestoreError("A importação inicial exige chave de criptografia.")
+        try:
+            content = unseal(bootstrap.encode("ascii"), encryption_key)
+            state = json.loads(content)
+            if not isinstance(state, dict) or state.get("version") != 1:
+                raise ValueError
+        except (MonitorError, ValueError):
+            raise RestoreError("Referência inicial criptografada inválida.") from None
+        write_private(destination, content)
+        print("Referência existente importada com criptografia; primeiro uso preservado.")
         return True
     # O GitHub pode excluir completamente um artefato expirado, em vez de listá-lo como expired.
     response = session.get(
@@ -129,10 +153,12 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default=Path("data/state.json"))
     parser.add_argument("--reset", action="store_true")
     args = parser.parse_args()
-    if args.reset:
-        print("Nova referência solicitada manualmente; restauração ignorada.")
-        return 0
     try:
+        encryption_key = os.environ.get("MONITOR_STATE_KEY", "")
+        validate_key(encryption_key)
+        if args.reset:
+            print("Nova referência solicitada manualmente; restauração ignorada.")
+            return 0
         with requests.Session() as session:
             session.headers.update(
                 {
@@ -160,9 +186,11 @@ def main() -> int:
                 repository_id=int(os.environ["GITHUB_REPOSITORY_ID"])
                 if os.environ.get("GITHUB_REPOSITORY_ID")
                 else None,
+                encryption_key=encryption_key,
+                bootstrap=os.environ.get("MONITOR_STATE_BOOTSTRAP", ""),
             )
         return 0
-    except RestoreError as error:
+    except (RestoreError, MonitorError) as error:
         print(f"Erro: {error}", file=sys.stderr)
     except (requests.RequestException, ValueError, KeyError, OSError, zipfile.BadZipFile):
         # Falhar evita tratar perda de acesso à API como ausência de notas anteriores.

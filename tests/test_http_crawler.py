@@ -385,6 +385,20 @@ def test_http_public_get_only_retries_once(monkeypatch):
     assert len(calls) == 2
 
 
+def test_connection_timeout_is_bounded_and_password_post_is_not_retried(monkeypatch):
+    crawler = HttpSigaaCrawler(Settings(base_url=BASE, timeout_seconds=45))
+    calls = []
+
+    def unavailable(*args, **kwargs):
+        calls.append(kwargs)
+        raise requests.ConnectTimeout()
+
+    monkeypatch.setattr(crawler.session, "request", unavailable)
+    with pytest.raises(requests.ConnectTimeout):
+        crawler._request("POST", BASE, "synthetic=form")
+    assert len(calls) == 1 and calls[0]["timeout"] == (8, 45)
+
+
 def test_http_stops_when_login_is_refused(monkeypatch):
     crawler = HttpSigaaCrawler(Settings(base_url=BASE))
     page = HtmlPage(

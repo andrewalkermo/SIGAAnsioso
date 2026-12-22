@@ -60,17 +60,20 @@ Diagnóstico e simulação exibem resultados somente no terminal.
 
 ## Rodar no GitHub Actions
 
-O **código é público**, mas a execução com sua conta deve ficar em um **repositório privado**:
-os artefatos de estado contêm notas, e os logs podem identificar suas disciplinas.
+O monitor pode executar no **mesmo repositório público**. Estado e fila são publicados somente
+como um artefato criptografado com Fernet, da biblioteca `cryptography`. A chave fica em um
+Secret; notas e disciplinas são omitidas dos logs. Diagnósticos de falhas também são criptografados.
 
-1. Use **Use this template → Create a new repository** e escolha **Private**.
-2. Cadastre `SIGAA_USERNAME`, `SIGAA_PASSWORD`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`
-   nos **Secrets do Actions** da sua cópia privada.
+1. Use **Use this template → Create a new repository**, público ou privado.
+2. Cadastre `SIGAA_USERNAME`, `SIGAA_PASSWORD`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
+   e `MONITOR_STATE_KEY` nos **Secrets do Actions**.
 3. Execute **Actions → Monitorar notas → Run workflow**, com `grade_source=auto`.
 4. Mantenha o Actions habilitado. O primeiro uso é silencioso; depois chegam apenas mudanças.
 
-O coletor fica desativado em repositórios públicos. O CI continua funcionando com dados fictícios.
-Consulte o [guia de Actions](docs/github-actions.md) para agendamento, estado e atualização.
+O runner padrão é Linux ARM. Um diagnóstico sem credenciais comparou os runners: o Linux x64
+apresentou timeout de conexão com o SIGAA, enquanto ARM e macOS responderam normalmente.
+Consulte o [guia de Actions](docs/github-actions.md) para gerar a chave, recuperar o estado e
+verificar a conectividade. O CI usa dados fictícios e não recebe Secrets.
 
 ## Documentação
 

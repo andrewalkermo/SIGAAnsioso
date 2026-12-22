@@ -45,6 +45,18 @@ O monitor não responde ao `/start`; esse passo permite entregar futuros avisos.
 Não envia confirmação de configuração, resumo, teste ou notas antigas.
 Use `--dry-run` para verificar a coleta sem enviar nada.
 
+## Chave do estado no GitHub
+
+Cadastre `MONITOR_STATE_KEY` nos Secrets do Actions. Gere uma chave com a biblioteca instalada:
+
+```bash
+python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
+```
+
+Copie a saída para o Secret e guarde um backup seguro. A chave é independente da senha do
+SIGAA e do token do Telegram. Sem ela, não será possível recuperar os artefatos criptografados.
+Na execução local comum, `state.json` continua sendo um arquivo privado com permissão `0600`.
+
 ## Estado e comportamento
 
 `monitor.state_file` / `MONITOR_STATE_FILE` define o arquivo, por padrão `data/state.json`.
