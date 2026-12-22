@@ -5,6 +5,7 @@ import pytest
 from sigaansioso.errors import MonitorError
 from sigaansioso.parsing import (
     Course,
+    course_action_shape,
     page_structure,
     parse_classroom_courses,
     parse_courses,
@@ -32,8 +33,34 @@ def test_switcher_does_not_silently_skip_a_course_with_unknown_id():
         .read_text()
         .replace("'idTurma':'103'", "'other':'103'")
     )
-    with pytest.raises(MonitorError, match="matrícula não foi reconhecida"):
+    with pytest.raises(MonitorError, match="Identificador da turma não reconhecido"):
         parse_classroom_courses(html)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "document.getElementById('idTurma').value='103'",
+        "document.forms['formTurma']['idTurma'].value=103",
+        "trocarTurma('103')",
+        "acessarTurma(103)",
+    ],
+)
+def test_switcher_understands_explicit_classroom_form_assignments(action):
+    html = (
+        (FIXTURES / "classroom_courses.html")
+        .read_text()
+        .replace("enterCourse('103');return false; /* {'idTurma':'103'} */", action)
+    )
+    assert [c.id for c in parse_classroom_courses(html)] == ["101", "102", "103", "104", "105"]
+
+
+def test_unknown_course_action_diagnostic_masks_values_and_urls():
+    shape = course_action_shape(
+        "change('private-password', 'https://private.test/?token=secret', '1234')"
+    )
+    assert "private" not in shape and "secret" not in shape and "1234" not in shape
+    assert "change" in shape
 
 
 def test_specific_course_id_has_priority_over_other_jsf_id():

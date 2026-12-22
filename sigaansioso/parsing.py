@@ -46,7 +46,36 @@ def _course_id(action: str) -> re.Match | None:
         match = re.search(rf"[\"']?{field}[\"']?\s*[:=]\s*[\"']?(\d+)", action)
         if match:
             return match
-    return None
+        match = re.search(
+            rf"(?:getElementById\(['\"](?:[^'\"]*:)?{field}['\"]\)|"
+            rf"\[['\"]{field}['\"]\]|\b{field})\s*\.value\s*=\s*['\"]?(\d+)",
+            action,
+        )
+        if match:
+            return match
+    return re.search(
+        r"\b(?:trocarTurma|selecionarTurma|acessarTurma)\s*\(\s*['\"]?(\d+)['\"]?\s*\)",
+        action,
+        re.I,
+    )
+
+
+def course_action_shape(action: str) -> str:
+    """Mostra apenas a forma do manipulador para diagnosticar identificadores desconhecidos."""
+
+    def mask(match: re.Match) -> str:
+        value = match[2]
+        is_key = action[match.end() :].lstrip().startswith(":")
+        if value in {"idTurma", "id", "formTurma"} or (
+            is_key and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_:.$-]{0,80}", value)
+        ):
+            safe = value
+        else:
+            safe = "<number>" if value.isdigit() else "<text>"
+        return match[1] + safe + match[1]
+
+    masked = re.sub(r"(['\"])((?:\\.|(?!\1).)*)\1", mask, action, flags=re.S)
+    return re.sub(r"\d+", "N", masked)[:500]
 
 
 def _period(value: str) -> str:
@@ -84,6 +113,11 @@ def parse_classroom_courses(html: str, semester: str = "") -> list[Course]:
         code_match = re.match(r"([A-Za-z]+[\w.-]*\d[\w.-]*)\s*[-–]\s*(.+)", name)
         action = str(link.get("onclick", "")) + " " + str(link.get("href", ""))
         identifier = _course_id(action)
+        if not identifier:
+            raise MonitorError(
+                "Identificador da turma não reconhecido no seletor; ação: "
+                + course_action_shape(action)
+            )
         if not period_match or not code_match or not identifier or id(link) not in anchors:
             raise MonitorError(
                 "Lista de troca de turmas incompleta; uma matrícula não foi reconhecida."
