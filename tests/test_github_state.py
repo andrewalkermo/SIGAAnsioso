@@ -158,3 +158,30 @@ def test_missing_creation_time_cannot_restore_a_possibly_stale_state(tmp_path):
     with pytest.raises(RestoreError, match="Data de criação"):
         restore(session, "owner/repo", "main", destination)
     assert destination.read_text() == "preserved"
+
+
+def test_repository_rename_keeps_state_when_immutable_identity_matches(tmp_path):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("state.json", '{"version":1}')
+    details = run()
+    details["head_repository"] = {"full_name": "owner/previous-name", "id": 456}
+    session = Mock()
+    session.get.side_effect = [
+        response({"artifacts": [artifact()]}),
+        response(details),
+        response(content=buffer.getvalue()),
+    ]
+    assert restore(session, "owner/new-name", "main", tmp_path / "state.json", repository_id=456)
+
+
+def test_another_repository_id_cannot_supply_state_even_if_name_matches(tmp_path):
+    details = run()
+    details["head_repository"]["id"] = 999
+    session = Mock()
+    session.get.side_effect = [
+        response({"artifacts": [artifact()]}),
+        response(details),
+        response({"workflow_runs": []}),
+    ]
+    assert not restore(session, "owner/repo", "main", tmp_path / "state.json", repository_id=456)

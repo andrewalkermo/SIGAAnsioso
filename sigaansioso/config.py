@@ -24,7 +24,6 @@ class Settings:
     bot_token: str = field(default="", repr=False)
     chat_id: str = field(default="", repr=False)
     state_file: Path = Path("data/state.json")
-    notify_existing: bool = False
 
     def validate(self, *, sigaa: bool = True, telegram: bool = True) -> None:
         if self.transport not in {"http", "browser"}:
@@ -91,7 +90,7 @@ def load_settings(path: Path) -> Settings:
                 "detail_interval_seconds": float,
             },
             "telegram": {"bot_token": str, "chat_id": str},
-            "monitor": {"state_file": Path, "notify_existing": _boolean},
+            "monitor": {"state_file": Path},
         }
         for group, fields in groups.items():
             for key, convert in fields.items():

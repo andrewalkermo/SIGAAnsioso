@@ -23,5 +23,3 @@ chat_id = ""
 
 [monitor]
 state_file = "data/state.json"
-# Na primeira execução, só cria a referência. true também avisa sobre notas existentes.
-notify_existing = false

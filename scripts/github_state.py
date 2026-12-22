@@ -21,7 +21,14 @@ class RestoreError(Exception):
     pass
 
 
-def restore(session: requests.Session, repository: str, branch: str, destination: Path) -> bool:
+def restore(
+    session: requests.Session,
+    repository: str,
+    branch: str,
+    destination: Path,
+    *,
+    repository_id: int | None = None,
+) -> bool:
     api = f"https://api.github.com/repos/{repository}"
     artifacts = []
     # IDs/ordem da API não acompanham necessariamente a criação (inclusive em reruns).
@@ -53,10 +60,16 @@ def restore(session: requests.Session, repository: str, branch: str, destination
         response = session.get(f"{api}/actions/runs/{run['id']}", timeout=30)
         response.raise_for_status()
         details = response.json()
+        head_repository = details.get("head_repository") or {}
+        same_repository = (
+            head_repository.get("id") == repository_id
+            if repository_id is not None
+            else head_repository.get("full_name") == repository
+        )
         if (
             details.get("path") != WORKFLOW_PATH
             or details.get("event") not in {"schedule", "workflow_dispatch"}
-            or (details.get("head_repository") or {}).get("full_name") != repository
+            or not same_repository
         ):
             continue
         if artifact["expired"]:
@@ -140,7 +153,13 @@ def main() -> int:
                 ),
             )
             restore(
-                session, os.environ["GITHUB_REPOSITORY"], os.environ["DEFAULT_BRANCH"], args.output
+                session,
+                os.environ["GITHUB_REPOSITORY"],
+                os.environ["DEFAULT_BRANCH"],
+                args.output,
+                repository_id=int(os.environ["GITHUB_REPOSITORY_ID"])
+                if os.environ.get("GITHUB_REPOSITORY_ID")
+                else None,
             )
         return 0
     except RestoreError as error:

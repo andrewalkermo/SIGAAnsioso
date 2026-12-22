@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
-from sigaansioso.cli import main, run_once, summary_messages
+from sigaansioso.cli import main, run_once
 from sigaansioso.config import Settings, load_settings
 from sigaansioso.errors import MonitorError
 from sigaansioso.parsing import Course, Grade
@@ -86,7 +86,8 @@ def test_crawl_failure_preserves_previous_snapshot(tmp_path):
 
 def test_saved_pending_messages_are_sent_even_if_sigaa_is_offline(tmp_path):
     settings = Settings(state_file=tmp_path / "state.json")
-    state, _ = prepare_state(None, COLLECTED, account_scope(settings), notify_existing=True)
+    initial, _ = prepare_state(None, [(COLLECTED[0][0], [])], account_scope(settings))
+    state, _ = prepare_state(initial, COLLECTED, account_scope(settings))
     save_state(settings.state_file, state)
     with (
         patch("sigaansioso.cli.SigaaCrawler") as crawler,
@@ -126,66 +127,42 @@ def test_diagnose_needs_only_sigaa_credentials(monkeypatch, tmp_path):
         assert main(["--diagnose", "--config", str(tmp_path / "absent.toml")]) == 0
 
 
-def test_telegram_test_does_not_need_sigaa_credentials():
-    settings = Settings(bot_token="test", chat_id="test")
-    with (
-        patch("sigaansioso.cli.load_settings", return_value=settings),
-        patch("sigaansioso.cli.TelegramNotifier") as telegram,
-    ):
-        assert main(["--test-telegram"]) == 0
-        telegram.return_value.send.assert_called_once()
+@pytest.mark.parametrize("option", ["--summary", "--notify-current", "--test-telegram"])
+def test_routine_or_replay_notification_options_are_unavailable(option):
+    with patch("sigaansioso.cli.TelegramNotifier") as telegram, pytest.raises(SystemExit):
+        main([option])
+    telegram.assert_not_called()
 
 
-def test_cli_notify_current_is_a_single_run():
-    settings = Settings(username="test", password="test", bot_token="test", chat_id="test")
-    with (
-        patch("sigaansioso.cli.load_settings", return_value=settings),
-        patch("sigaansioso.cli.run_once") as run,
-    ):
-        assert main(["--notify-current"]) == 0
-        run.assert_called_once_with(
-            settings, dry_run=False, notify_current=True, send_summary=False
-        )
-
-
-def test_summary_includes_empty_courses_and_is_only_sent_when_requested(tmp_path):
-    collected = COLLECTED + [(Course("2", "LET102", "Inglês", "2026.2"), [])]
-    settings = Settings(state_file=tmp_path / "state.json")
-    with (
-        patch("sigaansioso.cli.SigaaCrawler") as crawler,
-        patch("sigaansioso.cli.TelegramNotifier") as telegram,
-    ):
-        crawler.return_value.collect.return_value = collected
-        run_once(settings, send_summary=True)
-        sent = telegram.return_value.send.call_args.args[0]
-        assert "2 matéria(s)" in sent and "MAT101" in sent and "LET102" in sent
-        assert "P1: 8" in sent and "Sem notas lançadas nesta consulta" in sent
-        run_once(settings)
-        telegram.return_value.send.assert_called_once()
-
-
-def test_summary_is_queued_before_telegram_failure(tmp_path):
-    settings = Settings(state_file=tmp_path / "state.json")
+def test_legacy_notify_existing_config_cannot_send_old_grades(tmp_path, monkeypatch):
+    path = tmp_path / "settings.toml"
+    path.write_text("[monitor]\nnotify_existing=true\n")
+    monkeypatch.setenv("MONITOR_NOTIFY_EXISTING", "true")
+    settings = replace(load_settings(path), state_file=tmp_path / "state.json")
     with (
         patch("sigaansioso.cli.SigaaCrawler") as crawler,
         patch("sigaansioso.cli.TelegramNotifier") as telegram,
     ):
         crawler.return_value.collect.return_value = COLLECTED
-        telegram.return_value.send.side_effect = MonitorError("Telegram indisponível")
+        run_once(settings)
+        run_once(settings)
+        telegram.return_value.send.assert_not_called()
+
+
+def test_pending_summary_is_discarded_without_notifying_even_if_sigaa_is_offline(tmp_path):
+    settings = Settings(state_file=tmp_path / "state.json")
+    state, _ = prepare_state(None, COLLECTED, account_scope(settings))
+    state["pending"] = ["Resumo da consulta ao SIGAA — 5 matérias"]
+    save_state(settings.state_file, state)
+    with (
+        patch("sigaansioso.cli.SigaaCrawler") as crawler,
+        patch("sigaansioso.cli.TelegramNotifier") as telegram,
+    ):
+        crawler.return_value.collect.side_effect = MonitorError("SIGAA indisponível")
         with pytest.raises(MonitorError):
-            run_once(settings, send_summary=True)
-    state = load_state(settings.state_file, account_scope(settings))
-    assert state["pending"] == summary_messages(COLLECTED)
-
-
-def test_large_summary_respects_telegram_message_limit():
-    collected = [
-        (COLLECTED[0][0], [Grade(str(i), "Avaliação " + "x" * 300, "10") for i in range(100)])
-    ]
-    messages = summary_messages(collected)
-    assert len(messages) > 1
-    assert all(0 < len(message) <= 4000 for message in messages)
-    assert sum(message.count(": 10") for message in messages) == 100
+            run_once(settings)
+        telegram.return_value.send.assert_not_called()
+    assert load_state(settings.state_file, account_scope(settings))["pending"] == []
 
 
 def test_invalid_transport_is_reported():

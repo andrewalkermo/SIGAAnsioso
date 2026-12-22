@@ -15,12 +15,10 @@ def collect(value, course=COURSE):
     return [(course, [Grade("exam:1", "P1", value)])]
 
 
-def test_first_run_is_silent_but_can_notify_existing():
+def test_first_run_is_silent_even_when_grades_already_exist():
     state, changes = prepare_state(None, collect("8"), "scope")
     assert changes == 0
     assert state["pending"] == []
-    _, changes = prepare_state(None, collect("8"), "scope", notify_existing=True)
-    assert changes == 1
 
 
 def test_new_and_changed_grades_and_zero():
@@ -66,28 +64,20 @@ def test_switcher_identity_migration_preserves_grades_and_does_not_resend():
     assert "8 → 9" in changed["pending"][0]
 
 
-def test_notify_current_sends_saved_grades_once_without_resetting_history():
+def test_unchanged_grades_never_get_replayed():
     initial, _ = prepare_state(None, collect("8") + collect("9", OTHER), "scope")
-    current, changes = prepare_state(initial, collect("8"), "scope", notify_current=True)
-    assert changes == 1
-    assert "Nota consultada" in current["pending"][0]
+    current, changes = prepare_state(initial, collect("8"), "scope")
+    assert changes == 0 and current["pending"] == []
     assert OTHER.key in current["courses"]
     assert current["courses"][COURSE.key] == initial["courses"][COURSE.key]
     _, changes = prepare_state(current, collect("8"), "scope")
     assert changes == 0
 
 
-def test_notify_current_also_sends_on_first_run():
-    state, changes = prepare_state(None, collect("8"), "scope", notify_current=True)
-    assert changes == 1
-    assert len(state["pending"]) == 1
-
-
 def test_notification_failure_preserves_queue_and_acknowledges_each_delivery(tmp_path):
     path = tmp_path / "state.json"
-    state, _ = prepare_state(
-        None, collect("8") + collect("9", OTHER), "scope", notify_existing=True
-    )
+    initial, _ = prepare_state(None, collect(None) + collect(None, OTHER), "scope")
+    state, _ = prepare_state(initial, collect("8") + collect("9", OTHER), "scope")
     save_state(path, state)
     calls = []
 
@@ -103,6 +93,23 @@ def test_notification_failure_preserves_queue_and_acknowledges_each_delivery(tmp
     assert "FIS102" in restored["pending"][0]
     assert deliver_pending(restored, path, calls.append) == 1
     assert load_state(path, "scope")["pending"] == []
+
+
+def test_legacy_routine_messages_are_discarded_but_real_pending_updates_are_kept(tmp_path):
+    initial, _ = prepare_state(None, collect(None), "scope")
+    state, _ = prepare_state(initial, collect("8"), "scope")
+    update = state["pending"][0]
+    state["pending"] = [
+        "Resumo da consulta ao SIGAA — 5 matérias",
+        update,
+        "Nota consultada no SIGAA\nMAT101",
+        "SIGAAnsioso: Telegram configurado.",
+    ]
+    path = tmp_path / "state.json"
+    save_state(path, state)
+    sent = []
+    assert deliver_pending(state, path, sent.append) == 1
+    assert sent == [update] and load_state(path, "scope")["pending"] == []
 
 
 def test_invalid_or_other_account_state_is_preserved(tmp_path):

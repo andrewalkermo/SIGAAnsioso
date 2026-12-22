@@ -100,9 +100,6 @@ def prepare_state(
     previous: dict | None,
     collected: list[tuple[Course, list[Grade]]],
     scope: str,
-    *,
-    notify_existing: bool = False,
-    notify_current: bool = False,
 ) -> tuple[dict, int]:
     if not collected:
         raise MonitorError("Coleta vazia; o estado anterior será preservado.")
@@ -145,14 +142,10 @@ def prepare_state(
                     old[grade.id] = old.pop(aliases[0])
                     updated[grade.id] = updated.pop(aliases[0])
             before = old.get(grade.id, {}).get("value")
-            if grade.value is not None and (grade.value != before or notify_current):
-                if previous is not None or notify_existing or notify_current:
-                    if notify_current:
-                        kind = "Nota consultada"
-                        change = grade.value
-                    else:
-                        kind = "Nova nota" if before is None else "Nota alterada"
-                        change = grade.value if before is None else f"{before} → {grade.value}"
+            if grade.value is not None and grade.value != before:
+                if previous is not None:
+                    kind = "Nova nota" if before is None else "Nota alterada"
+                    change = grade.value if before is None else f"{before} → {grade.value}"
                     # Limita campos do portal para respeitar o tamanho de mensagem do Telegram.
                     state["pending"].append(
                         f"{kind} no SIGAA\n{course.code[:100]} — {course.name[:500]}\n"
@@ -170,6 +163,16 @@ def prepare_state(
 
 
 def deliver_pending(state: dict, path: Path, send: Callable[[str], None]) -> int:
+    # Estados de versões anteriores podem conter resumos, testes ou reenvios de notas antigas.
+    # Descarta somente essas mensagens; mantém avisos reais que ainda aguardam entrega.
+    updates = [
+        message
+        for message in state["pending"]
+        if message.startswith(("Nova nota no SIGAA\n", "Nota alterada no SIGAA\n"))
+    ]
+    if len(updates) != len(state["pending"]):
+        state["pending"] = updates
+        save_state(path, state)
     count = 0
     while state["pending"]:
         send(state["pending"][0])
