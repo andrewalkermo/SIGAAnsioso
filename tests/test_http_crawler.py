@@ -219,18 +219,27 @@ def test_http_refuses_external_redirect_before_following_it(monkeypatch):
     assert len(calls) == 1
 
 
-def test_http_never_retries_password_post_and_redacts_network_exception(monkeypatch):
+@pytest.mark.parametrize("source", ["classrooms", "consolidated"])
+def test_http_never_retries_password_post_and_redacts_network_exception(monkeypatch, source):
     calls = []
 
     def unavailable(self, method, *args, **kwargs):
         calls.append(method)
         if method == "GET":
+            if source == "consolidated":
+                return HtmlPage(
+                    BASE,
+                    """<form id="form-login">
+                    <input name="dynamic:user" type="text">
+                    <input name="dynamic:password" type="password">
+                    <input name="form-login:entrar" type="submit" value="Entrar"></form>""",
+                )
             return HtmlPage(BASE, '<form name="loginForm"><input name="user.senha"></form>')
         raise requests.Timeout("private-password private-token")
 
     monkeypatch.setattr(HttpSigaaCrawler, "_request", unavailable)
     with pytest.raises(MonitorError) as error:
-        HttpSigaaCrawler(Settings(base_url=BASE)).collect()
+        HttpSigaaCrawler(Settings(base_url=BASE, grade_source=source)).collect()
     assert "private" not in str(error.value)
     assert calls == ["GET", "POST"]
 
@@ -253,15 +262,29 @@ def test_http_is_default_transport(monkeypatch):
 def test_consolidated_collection_uses_only_login_and_native_report():
     class ConsolidatedAdapter(SigaaAdapter):
         def send(self, request, **kwargs):
-            if urlsplit(request.url).path != "/sigaa/mobile/touch/menu.jsf":
+            path = urlsplit(request.url).path
+            if path not in {"/sigaa/mobile/touch/menu.jsf", "/sigaa/mobile/touch/login.jsf"}:
                 return super().send(request, **kwargs)
-            self.calls.append((request.method, urlsplit(request.url).path))
+            self.calls.append((request.method, path))
             if request.method == "POST":
                 data = parse_qs(request.body)
                 assert data["javax.faces.ViewState"] == [str(self.view)]
+            if path.endswith("login.jsf") and request.method == "GET":
+                self.view += 1
+                html = f'''<form id="form-login" action="/sigaa/mobile/touch/login.jsf">
+                    <input name="javax.faces.ViewState" value="{self.view}">
+                    <input name="form-login" value="form-login" type="hidden">
+                    <input name="dynamic:username" type="text">
+                    <input name="dynamic:password" type="password">
+                    <input name="form-login:entrar" type="submit" value="Entrar"></form>'''
+            elif path.endswith("menu.jsf") and request.method == "POST":
                 assert "form-portal-discente:lnkMinhasNotas" in data
                 html = (FIXTURES / "consolidated_grades.html").read_text()
             else:
+                if path.endswith("login.jsf"):
+                    assert data["dynamic:username"] == ["test-user"]
+                    assert data["dynamic:password"] == ["test-password"]
+                    assert data["form-login:entrar"] == ["Entrar"]
                 self.view += 1
                 html = f'''<form id="mobile" action="/sigaa/mobile/touch/menu.jsf">
                     <input name="javax.faces.ViewState" value="{self.view}">
@@ -289,7 +312,8 @@ def test_consolidated_collection_uses_only_login_and_native_report():
     crawler.session.mount("https://", adapter)
     result = crawler.collect()
     assert len(result) == 5 and crawler.last_source == "consolidated"
-    assert len(adapter.calls) == 4 and adapter.visited == []
+    assert len(adapter.calls) == 3 and adapter.visited == []
+    assert all("/mobile/touch/" in path for _, path in adapter.calls)
 
 
 def test_auto_falls_back_to_classrooms_if_native_menu_is_unavailable(monkeypatch):
@@ -303,6 +327,11 @@ def test_auto_falls_back_to_classrooms_if_native_menu_is_unavailable(monkeypatch
     )
     adapter = SigaaAdapter()
     crawler.session.mount("https://", adapter)
+    monkeypatch.setattr(
+        crawler,
+        "_login",
+        lambda: HtmlPage(BASE, adapter.page((FIXTURES / "portal_courses.html").read_text())),
+    )
     original_get = crawler._get
 
     def get(path):
@@ -367,6 +396,55 @@ def test_http_stops_when_login_is_refused(monkeypatch):
     monkeypatch.setattr(crawler, "_submit", lambda *args: page)
     with pytest.raises(MonitorError, match="Login recusado"):
         crawler.collect()
+
+
+def test_mobile_login_refusal_never_sends_password_to_classic_login(monkeypatch):
+    crawler = HttpSigaaCrawler(Settings(base_url=BASE))
+    login = HtmlPage(
+        BASE,
+        """<form id="form-login">
+        <input type="text" name="dynamic:user"><input type="password" name="dynamic:password">
+        <input type="submit" name="form-login:entrar" value="Entrar"></form>""",
+    )
+    paths, submissions = [], []
+
+    def get(path):
+        paths.append(path)
+        return login
+
+    def submit(*args):
+        submissions.append(args)
+        return login
+
+    monkeypatch.setattr(crawler, "_get", get)
+    monkeypatch.setattr(crawler, "_submit", submit)
+    with pytest.raises(MonitorError, match="Login recusado"):
+        crawler.collect()
+    assert paths == ["/mobile/touch/login.jsf"] and len(submissions) == 1
+
+
+def test_missing_mobile_login_uses_classic_form_before_sending_credentials(monkeypatch):
+    crawler = HttpSigaaCrawler(Settings(base_url=BASE))
+    paths, submissions = [], []
+
+    def get(path):
+        paths.append(path)
+        html = (
+            '<form name="loginForm"><input name="user.senha" type="password"></form>'
+            if path == "/verTelaLogin.do"
+            else "<h1>Mobile indisponível</h1>"
+        )
+        return HtmlPage(BASE, html)
+
+    def submit(*args):
+        submissions.append(args)
+        return HtmlPage(BASE, "<h1>Portal Discente</h1>")
+
+    monkeypatch.setattr(crawler, "_get", get)
+    monkeypatch.setattr(crawler, "_submit", submit)
+    crawler._login()
+    assert paths == ["/mobile/touch/login.jsf", "/verTelaLogin.do"]
+    assert len(submissions) == 1
 
 
 @pytest.mark.parametrize(

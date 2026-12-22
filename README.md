@@ -40,8 +40,11 @@ documenta uma rota agregada `/v1/notas` que consulta **Ver Notas** em cada turma
 serviu de referência para a navegação HTTP dos formulários JSF.
 Não é preciso enviar suas credenciais a uma API de terceiros: o monitor conversa com o SIGAA.
 
-Foi validado na UFBA um caminho nativo mais direto: após o login, o monitor acessa
-`/sigaa/mobile/touch/menu.jsf` e segue o link `lnkMinhasNotas` enviado pelo servidor.
+Foi validado na UFBA um caminho nativo mais direto: o monitor segue o link `lnkMinhasNotas`
+enviado pelo menu `/sigaa/mobile/touch/menu.jsf`. A consulta rápida usa o formulário de login
+móvel e reaproveita o menu devolvido após autenticar, quando disponível. Se a tela móvel não
+oferecer esse formulário, usa o login clássico antes de enviar credenciais. Uma recusa de
+autenticação interrompe a consulta; não tenta enviar a senha novamente por outro formulário.
 Ele abre **Relatório de Notas do Aluno(a)**, com uma tabela por semestre e as disciplinas em linhas.
 A tabela do período validado contém as cinco matérias, inclusive as quatro sem notas lançadas.
 As notas de unidade foram comparadas com a consulta detalhada e coincidiram.

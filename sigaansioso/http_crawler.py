@@ -181,16 +181,45 @@ class HttpSigaaCrawler:
         self._check(result)
         return result
 
-    def _login(self) -> HtmlPage:
+    def _login_form(self) -> tuple[HtmlPage, Tag, dict[str, str]]:
+        if self.settings.grade_source != "classrooms":
+            self._progress("abrindo login da versão móvel")
+            page = self._get("/mobile/touch/login.jsf")
+            form = page.soup.select_one("form#form-login")
+            if form is not None:
+                users = form.select('input[type="text"][name]')
+                passwords = form.select('input[type="password"][name]')
+                buttons = form.select('input[type="submit"][name$=":entrar"]')
+                if len(users) != 1 or len(passwords) != 1 or len(buttons) != 1:
+                    raise MonitorError(
+                        "Campos do login móvel não reconhecidos; coleta interrompida."
+                    )
+                return (
+                    page,
+                    form,
+                    {
+                        str(users[0]["name"]): self.settings.username,
+                        str(passwords[0]["name"]): self.settings.password,
+                        str(buttons[0]["name"]): str(buttons[0].get("value", "Entrar")),
+                    },
+                )
+            # Só tenta outra tela antes de enviar credenciais; nunca repete um login recusado.
+            self._progress("login móvel ausente; usando formulário clássico")
         self._progress("abrindo formulário de login")
         page = self._get("/verTelaLogin.do")
         form = page.soup.find("form", attrs={"name": "loginForm"})
         if form is None or not form.select_one('input[name="user.senha"]'):
             raise MonitorError("Formulário de login direto não encontrado no SIGAA.")
-        self._progress("enviando formulário de login")
-        page = self._submit(
-            page, form, {"user.login": self.settings.username, "user.senha": self.settings.password}
+        return (
+            page,
+            form,
+            {"user.login": self.settings.username, "user.senha": self.settings.password},
         )
+
+    def _login(self) -> HtmlPage:
+        page, form, credentials = self._login_form()
+        self._progress("enviando formulário de login")
+        page = self._submit(page, form, credentials)
         self._check(page)
         for _ in range(4):
             soup = page.soup
@@ -298,9 +327,10 @@ class HttpSigaaCrawler:
         finally:
             self.session.close()
 
-    def _collect_consolidated(self) -> list[tuple[Course, list[Grade]]]:
+    def _collect_consolidated(self, page: HtmlPage) -> list[tuple[Course, list[Grade]]]:
         self._progress("abrindo relatório consolidado pelo menu móvel")
-        page = self._get("/mobile/touch/menu.jsf")
+        if not page.soup.select_one('a[id$=":lnkMinhasNotas"]'):
+            page = self._get("/mobile/touch/menu.jsf")
         self._check(page)
         links = [a for a in page.soup.select("a[id]") if str(a["id"]).endswith(":lnkMinhasNotas")]
         if len(links) != 1:
@@ -326,7 +356,7 @@ class HttpSigaaCrawler:
             page = self._login()
             if self.settings.grade_source != "classrooms":
                 try:
-                    result = self._collect_consolidated()
+                    result = self._collect_consolidated(page)
                 except MonitorError:
                     if self.settings.grade_source != "auto":
                         raise
@@ -369,9 +399,10 @@ class HttpSigaaCrawler:
                 result.append((current, grades))
             self.last_source = "classrooms"
             return self._finish(result, started)
-        except requests.RequestException:
+        except requests.RequestException as error:
             raise MonitorError(
-                f"Falha de conexão HTTP com o SIGAA na etapa '{self.stage}'."
+                f"Falha de conexão HTTP com o SIGAA na etapa '{self.stage}' "
+                f"({type(error).__name__})."
             ) from None
         except (UnicodeError, LookupError):
             raise MonitorError("Codificação de formulário não reconhecida no SIGAA.") from None
