@@ -391,7 +391,6 @@ def parse_grades(html: str, course: Course, registration: str = "") -> list[Grad
         "sit",
         "situacao",
         "faltas",
-        "resultado",
         "total de faltas",
         "frequencia",
         "% frequencia",

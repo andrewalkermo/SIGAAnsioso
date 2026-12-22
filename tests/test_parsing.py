@@ -220,6 +220,18 @@ def test_multirow_grade_headers_zero_and_blank_grades():
     assert grades[0].label == "Unidade 1 / Primeira prova"
 
 
+def test_ufba_numeric_result_is_a_grade_and_situation_remains_ignored():
+    html = (FIXTURES / "grades.html").read_text()
+    html = html.replace("Média Final", "Resultado").replace(
+        '<td>--</td><td>4</td><td>MATRICULADO</td>',
+        '<td>7,25</td><td>4</td><td>APR</td>',
+    )
+    grades = parse_grades(html, COURSE)
+    result = next(grade for grade in grades if grade.id == "column:resultado")
+    assert result.value == "7.25"
+    assert len(grades) == 6
+
+
 @pytest.mark.parametrize(
     "replace",
     [
