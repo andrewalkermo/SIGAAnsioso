@@ -109,6 +109,17 @@ def prepare_state(
     )
     count = 0
     for course, grades in collected:
+        if course.key not in state["courses"] and course.id.startswith("code:"):
+            matching = [
+                key
+                for key, old_course in state["courses"].items()
+                if old_course["code"].upper() == course.code.upper()
+                and old_course["semester"] == course.semester
+            ]
+            if len(matching) > 1:
+                raise MonitorError("Há mais de uma turma com o mesmo código; histórico preservado.")
+            if matching:
+                state["courses"][course.key] = state["courses"].pop(matching[0])
         old = state["courses"].get(course.key, {}).get("grades", {})
         updated = copy.deepcopy(old)
         for grade in grades:

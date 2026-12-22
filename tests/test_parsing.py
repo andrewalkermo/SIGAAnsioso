@@ -88,6 +88,25 @@ def test_switcher_respects_configured_semester():
         parse_classroom_courses((FIXTURES / "classroom_courses.html").read_text(), "2026.1")
 
 
+def test_switcher_uses_stable_course_codes_for_opaque_frontend_links():
+    html = (FIXTURES / "classroom_courses.html").read_text()
+    for identifier in range(101, 106):
+        html = html.replace(
+            f"'idTurma':'{identifier}'", f"'frontEndIdTurma':'opaque-session-a-{identifier}'"
+        )
+    first = parse_classroom_courses(html)
+    second = parse_classroom_courses(html.replace("opaque-session-a-", "opaque-id:"))
+    assert [c.id for c in first] == [
+        "code:MAT101",
+        "code:FIS102",
+        "code:EST103",
+        "code:LET104",
+        "code:CMP105",
+    ]
+    assert [c.key for c in first] == [c.key for c in second]
+    assert "opaque" not in str(first)
+
+
 def test_existing_but_unrecognized_switcher_does_not_allow_partial_portal_fallback():
     with pytest.raises(MonitorError, match="sem matrículas reconhecidas"):
         parse_classroom_courses('<form id="formTurma"><div>Outro layout</div></form>')

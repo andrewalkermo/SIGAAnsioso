@@ -52,6 +52,19 @@ def test_new_course_is_not_silenced_after_baseline():
     assert changes == 1
 
 
+def test_switcher_identity_migration_preserves_grades_and_does_not_resend():
+    initial, _ = prepare_state(None, collect("8"), "scope")
+    stable = Course("code:MAT101", COURSE.code, COURSE.name, COURSE.semester)
+    migrated, changes = prepare_state(initial, collect("8", stable), "scope")
+    assert changes == 0
+    assert COURSE.key not in migrated["courses"]
+    assert migrated["courses"][stable.key]["grades"]["exam:1"]["value"] == "8"
+    assert COURSE.key in initial["courses"]
+    changed, changes = prepare_state(migrated, collect("9", stable), "scope")
+    assert changes == 1
+    assert "8 → 9" in changed["pending"][0]
+
+
 def test_notify_current_sends_saved_grades_once_without_resetting_history():
     initial, _ = prepare_state(None, collect("8") + collect("9", OTHER), "scope")
     current, changes = prepare_state(initial, collect("8"), "scope", notify_current=True)

@@ -191,8 +191,7 @@ class SigaaCrawler:
         self._check_session(page)
         classroom_courses = parse_classroom_courses(page.content(), courses[0].semester)
         if classroom_courses:
-            missing = {c.key for c in courses} - {c.key for c in classroom_courses}
-            if missing:
+            if len(classroom_courses) < len(courses):
                 raise MonitorError(
                     "O seletor de turmas não contém todas as turmas já identificadas."
                 )

@@ -51,18 +51,26 @@ def test_public_get_does_not_retry_forever():
 
 
 @pytest.mark.parametrize("popup", [False, True])
-@pytest.mark.parametrize("portal", [False, True, "names-only", "empty-first", "partial-portal"])
+@pytest.mark.parametrize(
+    "portal", [False, True, "names-only", "empty-first", "partial-portal", "opaque-switcher"]
+)
 def test_browser_login_classes_and_individual_grades(popup, portal):
     courses = (FIXTURES / "courses.html").read_text()
     portal_courses = (FIXTURES / "portal_courses.html").read_text()
     classroom_courses = (FIXTURES / "classroom_courses.html").read_text()
-    if portal == "partial-portal":
+    has_complete_switcher = portal in {"partial-portal", "opaque-switcher"}
+    if has_complete_switcher:
         portal_courses = portal_courses.replace(
             "</tbody>",
             """<tr><td><a href="#"
             onclick="enterCourse('105');return false; /* {'idTurma':'105'} */">
             CMP105 - SISTEMAS</a></td></tr></tbody>""",
         )
+    if portal == "opaque-switcher":
+        for identifier in range(101, 106):
+            classroom_courses = classroom_courses.replace(
+                f"'idTurma':'{identifier}'", f"'frontEndIdTurma':'opaque-{identifier}'"
+            )
     if portal == "names-only":
         portal_courses = portal_courses.replace("MAT101 - ", "").replace("FIS102 - ", "")
     grades = (FIXTURES / "grades.html").read_text()
@@ -83,7 +91,7 @@ def test_browser_login_classes_and_individual_grades(popup, portal):
             <button onclick="document.getElementById('students').hidden=false">Alunos</button>
             <div id="students" hidden><a href="/sigaa/grades" {target}>
             <div class="itemMenu">Ver Notas</div></a></div>"""
-        if portal == "partial-portal":
+        if has_complete_switcher:
             return classroom_courses.replace("</body>", menu + "</body>")
         return menu
 
@@ -109,7 +117,7 @@ def test_browser_login_classes_and_individual_grades(popup, portal):
             state["active_course"] = parse_qs(request.post_data)["idTurma"][0]
             body = classroom_page()
         elif path == "/sigaa/ava/index.jsf":
-            assert portal == "partial-portal"
+            assert has_complete_switcher
             body = classroom_page()
         elif path == "/sigaa/grades":
             state["visited"].append(state["active_course"])
@@ -134,11 +142,14 @@ def test_browser_login_classes_and_individual_grades(popup, portal):
             crawler._login(page)
             collected = crawler._collect(page)
             expected = (
-                ["101", "102", "103", "104", "105"]
-                if portal == "partial-portal"
-                else ["101", "102"]
+                ["101", "102", "103", "104", "105"] if has_complete_switcher else ["101", "102"]
             )
-            assert [c.id for c, _ in collected] == expected
+            expected_ids = (
+                [f"code:{codes[item]}" for item in expected]
+                if portal == "opaque-switcher"
+                else expected
+            )
+            assert [c.id for c, _ in collected] == expected_ids
             assert state["visited"] == expected
             if portal == "empty-first":
                 assert collected[0][1] == []

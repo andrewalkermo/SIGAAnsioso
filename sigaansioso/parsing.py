@@ -112,21 +112,24 @@ def parse_classroom_courses(html: str, semester: str = "") -> list[Course]:
         period_match = re.search(r"\((\d{4}\s*\.\s*\d+)\)\s*$", name)
         code_match = re.match(r"([A-Za-z]+[\w.-]*\d[\w.-]*)\s*[-–]\s*(.+)", name)
         action = str(link.get("onclick", "")) + " " + str(link.get("href", ""))
-        identifier = _course_id(action)
-        if not identifier:
+        opaque_identifier = re.search(r"['\"]frontEndIdTurma['\"]\s*:\s*['\"][^'\"]+['\"]", action)
+        identifier = None if opaque_identifier else _course_id(action)
+        if not identifier and not opaque_identifier:
             raise MonitorError(
                 "Identificador da turma não reconhecido no seletor; ação: "
                 + course_action_shape(action)
             )
-        if not period_match or not code_match or not identifier or id(link) not in anchors:
+        if not period_match or not code_match or id(link) not in anchors:
             raise MonitorError(
                 "Lista de troca de turmas incompleta; uma matrícula não foi reconhecida."
             )
         period = _period(period_match[1])
         title = re.sub(r"\s*(?:\(\d+\s*h\))?\s*\(\d{4}\s*\.\s*\d+\)\s*$", "", code_match[2])
-        course = Course(identifier[1], code_match[1], title, period, anchors[id(link)])
+        # O identificador do front end é opaco; não o usa como identidade persistente.
+        stable_id = identifier[1] if identifier else f"code:{code_match[1].upper()}"
+        course = Course(stable_id, code_match[1], title, period, anchors[id(link)])
         previous = courses.get(course.key)
-        if previous is not None and previous.code != course.code:
+        if previous is not None and (previous.code != course.code or not identifier):
             raise MonitorError("IDs conflitantes na lista de troca de turmas; coleta interrompida.")
         courses[course.key] = course
     selected = semester or max(

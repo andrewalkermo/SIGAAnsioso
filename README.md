@@ -157,8 +157,10 @@ monitor para outra máquina. Use só um monitor ativo por conta/estado para evit
 
 ## Comportamento e limites
 
-- Compara disciplinas pelo ID da turma e período, e avaliações pelo ID disponibilizado pelo
-  SIGAA. Médias sem ID usam o nome do cabeçalho. Reordenar linhas não associa notas à matéria errada.
+- Compara disciplinas pelo ID da turma e período. Quando o seletor usa identificadores opacos
+  do front end, usa código da disciplina e período, com migração do histórico quando a associação
+  é única. Códigos repetidos nesse seletor interrompem a coleta para evitar misturar turmas.
+  Avaliações usam o ID disponibilizado pelo SIGAA; médias sem ID usam o nome do cabeçalho.
 - Faz uma coleta completa antes de alterar a referência. Sessão expirada, disciplina errada,
   tabela desconhecida ou coleta vazia interrompem a execução e preservam a referência.
 - Persiste mensagens antes de enviar e confirma cada entrega individualmente. Após falhas,
