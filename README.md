@@ -70,8 +70,8 @@ Secret; notas e disciplinas são omitidas dos logs. Diagnósticos de falhas tamb
 3. Execute **Actions → Monitorar notas → Run workflow**, com `grade_source=auto`.
 4. Mantenha o Actions habilitado. O primeiro uso é silencioso; depois chegam apenas mudanças.
 
-O runner padrão é Linux ARM. Um diagnóstico sem credenciais comparou os runners: o Linux x64
-apresentou timeout de conexão com o SIGAA, enquanto ARM e macOS responderam normalmente.
+O runner principal é macOS, com Linux ARM como alternativa. Cada máquina testa a conexão
+pública antes do login; se a principal não alcançar o SIGAA, a alternativa assume a consulta.
 Consulte o [guia de Actions](docs/github-actions.md) para gerar a chave, recuperar o estado e
 verificar a conectividade. O CI usa dados fictícios e não recebe Secrets.
 

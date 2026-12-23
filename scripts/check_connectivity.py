@@ -6,6 +6,7 @@ import socket
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 
 def main() -> int:
@@ -34,7 +35,11 @@ def main() -> int:
             result["error"] = type(getattr(error, "reason", error)).__name__
         result["seconds"] = round(time.monotonic() - started, 2)
         print(json.dumps(result), flush=True)
-    return 0 if successes == 2 else 1
+    reachable = successes == 2
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with Path(output).open("a") as stream:
+            stream.write(f"reachable={str(reachable).lower()}\n")
+    return 0 if reachable else 1
 
 
 if __name__ == "__main__":

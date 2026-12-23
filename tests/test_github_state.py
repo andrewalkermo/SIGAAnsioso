@@ -83,12 +83,13 @@ def test_github_api_error_does_not_reset_state(tmp_path):
     assert destination.read_text() == "original"
 
 
-def test_deleted_state_after_success_is_not_silently_reset(tmp_path):
+@pytest.mark.parametrize("job_name", ["monitor", "monitor / collect", "monitor_fallback / collect"])
+def test_deleted_state_after_success_is_not_silently_reset(tmp_path, job_name):
     session = Mock()
     session.get.side_effect = [
         response({"artifacts": []}),
         response({"workflow_runs": [{"event": "schedule", "id": 123}]}),
-        response({"jobs": [{"name": "monitor", "conclusion": "success"}]}),
+        response({"jobs": [{"name": job_name, "conclusion": "success"}]}),
     ]
     with pytest.raises(RestoreError, match="execuções anteriores"):
         restore(session, "owner/repo", "main", tmp_path / "state.json")

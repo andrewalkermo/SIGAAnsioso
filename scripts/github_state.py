@@ -137,7 +137,8 @@ def restore(
         response.raise_for_status()
         # Execuções que apenas aguardaram Secrets não chegaram a criar uma referência.
         if any(
-            job.get("name") == "monitor" and job.get("conclusion") == "success"
+            job.get("name", "").split(" / ")[0] in {"monitor", "monitor_fallback"}
+            and job.get("conclusion") == "success"
             for job in response.json()["jobs"]
         ):
             raise RestoreError(
